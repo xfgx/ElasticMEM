@@ -11,7 +11,7 @@ name: cas-memory
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/cas-memory']
+    branches: ['claude/cas-memory', 'claude/elasticvm']
     paths: ['rust/em-cas/src/**', 'rust/em-pagestat/**', 'rust/em-pager/**', 'rust/em-whp-proxy/**', 'rust/elastic-arena/src/**', 'rust/elastic-arena/examples/**', '.github/workflows/cas-memory.yml']
 permissions:
   contents: write
@@ -81,6 +81,9 @@ jobs:
           $e = "rust/target/release/examples/pager-sim.exe"
           function Run($name) { & $e 1024 48 60 1000 2>&1 | Tee-Object "out/${{ matrix.os }}-pager-$name.txt"; if ($LASTEXITCODE -ne 0) { throw "pager $name failed" } }
           Run 'runs64k-c16-xpress'
+          # RAM на placeholder'ах: восстановление без остановки потоков (настоящие VirtualAlloc2 / MapViewOfFile3)
+          $env:EM_PAGER_PLACEHOLDER = "1"; Run 'runs64k-c16-placeholder'; Remove-Item Env:EM_PAGER_PLACEHOLDER
+          if (-not (Select-String -Path "out/${{ matrix.os }}-pager-runs64k-c16-placeholder.txt" -Pattern 'placeholder_ram=true' -Quiet)) { throw "placeholder RAM not used" }
           $env:EM_PAGER_CODEC = "lz4"; Run 'runs64k-c16-lz4'; Remove-Item Env:EM_PAGER_CODEC
           $env:EM_PAGER_CODEC = "auto"; Run 'runs64k-c16-auto'; Remove-Item Env:EM_PAGER_CODEC
           $env:EM_PAGER_SKETCH = "3"; Run 'runs64k-c16-sketch3'; Remove-Item Env:EM_PAGER_SKETCH
@@ -107,6 +110,9 @@ jobs:
           ./pt/harness.exe 256 20 2>&1 | Tee-Object "out/${{ matrix.os }}-proxy-passthrough.txt"; if ($LASTEXITCODE -ne 0) { throw "proxy passthrough failed" }
           $env:EM_PAGER = "1"; $env:EM_PAGER_START_DELAY_S = "0"; $env:EM_PAGER_IDLE_MS = "500"; $env:EM_PAGER_LOG = "out/${{ matrix.os }}-proxy-pager-log.txt"
           ./pt/harness.exe 512 40 2>&1 | Tee-Object "out/${{ matrix.os }}-proxy-pager.txt"; if ($LASTEXITCODE -ne 0) { throw "proxy + pager failed" }
+          $env:EM_PAGER_PLACEHOLDER = "0"; $env:EM_PAGER_LOG = "out/${{ matrix.os }}-proxy-pager-noph-log.txt"
+          ./pt/harness.exe 512 40 2>&1 | Tee-Object "out/${{ matrix.os }}-proxy-pager-noph.txt"; if ($LASTEXITCODE -ne 0) { throw "proxy + pager without placeholders failed" }
+          Remove-Item Env:EM_PAGER_PLACEHOLDER; $env:EM_PAGER_LOG = "out/${{ matrix.os }}-proxy-pager-log.txt"
           # whp-selftest (программа для настоящего гипервизора) на модели WHP: та же логика сверки счётчиков
           cl /nologo /O2 $t/whp_selftest.c /Fe:pt/whp-selftest.exe | Out-Null; if ($LASTEXITCODE -ne 0) { throw "cl whp_selftest.c failed" }
           $env:EM_FAKE_SELFTEST = "1"; $env:EM_PAGER_IDLE_MS = "300"; $env:EM_PAGER_LOG = "out/${{ matrix.os }}-selftest-pager-log.txt"

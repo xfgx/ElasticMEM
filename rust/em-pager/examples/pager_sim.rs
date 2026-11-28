@@ -38,7 +38,11 @@ fn main() {
     }
     let pages = guest_mib * 256;
     let bytes = pages * PAGE;
-    let ram = unsafe { VirtualAlloc(std::ptr::null_mut(), bytes, 0x3000, 0x04) };
+    // EM_PAGER_PLACEHOLDER=1: RAM на placeholder'ах, как её выделяет прокси вместо VirtualAlloc QEMU —
+    // восстановление подстановкой секции, без остановки потоков
+    let ph = std::env::var("EM_PAGER_PLACEHOLDER").as_deref() == Ok("1");
+    let ram = if ph { win::em_pager_ph_alloc(bytes) } else { unsafe { VirtualAlloc(std::ptr::null_mut(), bytes, 0x3000, 0x04) } };
+    eprintln!("SIM placeholder_ram={}", ph && !ram.is_null());
     assert!(!ram.is_null());
     let base = ram as usize;
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
