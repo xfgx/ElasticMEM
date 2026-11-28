@@ -110,6 +110,7 @@ jobs:
           ./pt/harness.exe 256 20 2>&1 | Tee-Object "out/${{ matrix.os }}-proxy-passthrough.txt"; if ($LASTEXITCODE -ne 0) { throw "proxy passthrough failed" }
           $env:EM_PAGER = "1"; $env:EM_PAGER_START_DELAY_S = "0"; $env:EM_PAGER_IDLE_MS = "500"; $env:EM_PAGER_LOG = "out/${{ matrix.os }}-proxy-pager-log.txt"
           ./pt/harness.exe 512 40 2>&1 | Tee-Object "out/${{ matrix.os }}-proxy-pager.txt"; if ($LASTEXITCODE -ne 0) { throw "proxy + pager failed" }
+          if (-not (Select-String -Path "out/${{ matrix.os }}-proxy-pager-log.txt" -Pattern 'placeholder_ram base=\S+ mib=512' -Quiet)) { throw "proxy did not put the harness RAM on placeholders" }
           $env:EM_PAGER_PLACEHOLDER = "0"; $env:EM_PAGER_LOG = "out/${{ matrix.os }}-proxy-pager-noph-log.txt"
           ./pt/harness.exe 512 40 2>&1 | Tee-Object "out/${{ matrix.os }}-proxy-pager-noph.txt"; if ($LASTEXITCODE -ne 0) { throw "proxy + pager without placeholders failed" }
           Remove-Item Env:EM_PAGER_PLACEHOLDER; $env:EM_PAGER_LOG = "out/${{ matrix.os }}-proxy-pager-log.txt"

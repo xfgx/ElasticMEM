@@ -30,6 +30,21 @@ static REAL: AtomicUsize = AtomicUsize::new(0);
 static INITED: AtomicBool = AtomicBool::new(false);
 static INIT_TRIED: AtomicBool = AtomicBool::new(false);
 static RAM_HOOKS: AtomicBool = AtomicBool::new(false);
+static RAM_HOOK_VA: AtomicBool = AtomicBool::new(false);
+static RAM_HOOK_VF: AtomicBool = AtomicBool::new(false);
+
+/// Перехват выделения RAM — при загрузке прокси, до любого кода VMM, который мог бы выделить RAM гостя раньше
+/// первого вызова WHP (так делает стенд harness; QEMU — после инициализации ускорителя). В DllMain только
+/// правка таблицы импорта, без загрузки библиотек и журнала.
+#[no_mangle]
+pub extern "system" fn DllMain(_h: usize, reason: u32, _r: usize) -> i32 {
+    if reason == 1 && enabled() && !RAM_HOOKS.swap(true, Ordering::SeqCst) {
+        let (a, f) = hook_ram();
+        RAM_HOOK_VA.store(a, Ordering::Relaxed);
+        RAM_HOOK_VF.store(f, Ordering::Relaxed);
+    }
+    1
+}
 const E_NOTIMPL: i32 = 0x8000_4001u32 as i32;
 
 fn real_module() -> usize {
@@ -50,11 +65,8 @@ fn real_module() -> usize {
     };
     let m = unsafe { LoadLibraryW(path.as_ptr()) };
     REAL.store(m, Ordering::Release);
-    // RAM гостя VMM выделит позже (после первых вызовов WHP): перехватить большое VirtualAlloc заранее
-    if enabled() && !RAM_HOOKS.swap(true, Ordering::SeqCst) {
-        let (a, f) = hook_ram();
-        proxy_log(&format!("EM_WHP_PROXY ram_hooks virtual_alloc={a} virtual_free={f}"));
-    }
+    let (a, f) = (RAM_HOOK_VA.load(Ordering::Relaxed), RAM_HOOK_VF.load(Ordering::Relaxed));
+    proxy_log(&format!("EM_WHP_PROXY ram_hooks virtual_alloc={a} virtual_free={f}"));
     // Для проверки набора: QEMU действительно загрузил прокси из своей папки.
     proxy_log(&format!("EM_WHP_PROXY loaded real_whp={} pager_enabled={}", if m != 0 { "ok" } else { "missing" }, enabled()));
     m
