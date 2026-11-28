@@ -1,1 +1,1 @@
-https://github.com/xfgx/ElasticMEM/releases/tag/qemu-whpx-kit-46177887289
+https://github.com/xfgx/ElasticMEM/releases/tag/qemu-whpx-kit-46180664690
