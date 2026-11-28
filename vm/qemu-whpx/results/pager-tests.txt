@@ -4,28 +4,30 @@
    Compiling lz4_flex v0.11.7
    Compiling em-presence v0.1.0 (D:\a\ElasticMEM\ElasticMEM\rust\em-presence)
    Compiling generic-array v0.14.7
-   Compiling crypto-common v0.1.7
    Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
    Compiling digest v0.10.7
    Compiling sha2 v0.10.9
    Compiling em-cas v0.1.0 (D:\a\ElasticMEM\ElasticMEM\rust\em-cas)
    Compiling em-pager v0.1.0 (D:\a\ElasticMEM\ElasticMEM\rust\em-pager)
-    Finished `release` profile [optimized] target(s) in 14.97s
+    Finished `release` profile [optimized] target(s) in 16.76s
      Running unittests src\lib.rs (rust\target\release\build\em-pager/6473917e477aee62\out\em_pager-6473917e477aee62.exe)
 
-running 10 tests
+running 12 tests
 test tests::aliased_ranges_are_not_managed ... ok
 test tests::exit_on_probing_cluster_with_failing_map_is_handled ... ok
 test tests::corrupted_store_fails_closed ... ok
 test tests::io_buffer_is_restored_and_pinned ... ok
 test tests::focus_stops_probing_and_wake_restores_warm_set_only ... ok
-test tests::restore_without_os_memory_is_retryable_and_lossless ... ok
-test tests::second_vcpu_exit_on_already_restored_cluster_is_handled ... ok
+test tests::placeholder_restore_failure_is_all_or_nothing ... ok
 test tests::pager_is_lossless_under_guest_and_host_access ... ok
 test tests::pager_with_temporal_delta_is_lossless ... ok
+test tests::restore_without_os_memory_is_retryable_and_lossless ... ok
+test tests::second_vcpu_exit_on_already_restored_cluster_is_handled ... ok
+test tests::placeholder_restores_are_lossless_without_freezing_threads ... ok
 test tests::coaccess_prefetch_cuts_restore_exits ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
 
      Running unittests src\main.rs (rust\target\release\build\em-presence/05f69f904c748b2b\out\em_presence-05f69f904c748b2b.exe)
 

@@ -30,21 +30,21 @@ File Type: DLL
          11    A 00001460 WHvGetVirtualProcessorState
          12    B 000014D0 WHvGetVirtualProcessorXsaveState
          13    C 00001540 WHvMapGpaRange
-         14    D 00003BD0 WHvQueryGpaRangeDirtyBitmap
-         15    E 00003C40 WHvRegisterPartitionDoorbellEvent
-         16    F 00003CB0 WHvRequestInterrupt
-         17   10 00003D20 WHvResetPartition
-         18   11 00003D90 WHvRunVirtualProcessor
-         19   12 00004DB0 WHvSetPartitionProperty
-         20   13 00004E20 WHvSetVirtualProcessorInterruptControllerState2
-         21   14 00004E90 WHvSetVirtualProcessorRegisters
-         22   15 00004F00 WHvSetVirtualProcessorState
-         23   16 00004F70 WHvSetVirtualProcessorXsaveState
-         24   17 00004FE0 WHvSetupPartition
-         25   18 00005050 WHvSuspendPartitionTime
-         26   19 000050C0 WHvTranslateGva
-         27   1A 00005130 WHvUnmapGpaRange
-         28   1B 00005AC0 WHvUnregisterPartitionDoorbellEvent
+         14    D 00003E70 WHvQueryGpaRangeDirtyBitmap
+         15    E 00003EE0 WHvRegisterPartitionDoorbellEvent
+         16    F 00003F50 WHvRequestInterrupt
+         17   10 00003FC0 WHvResetPartition
+         18   11 00004030 WHvRunVirtualProcessor
+         19   12 00005050 WHvSetPartitionProperty
+         20   13 000050C0 WHvSetVirtualProcessorInterruptControllerState2
+         21   14 00005130 WHvSetVirtualProcessorRegisters
+         22   15 000051A0 WHvSetVirtualProcessorState
+         23   16 00005210 WHvSetVirtualProcessorXsaveState
+         24   17 00005280 WHvSetupPartition
+         25   18 000052F0 WHvSuspendPartitionTime
+         26   19 00005360 WHvTranslateGva
+         27   1A 000053D0 WHvUnmapGpaRange
+         28   1B 00005D60 WHvUnregisterPartitionDoorbellEvent
 
   Summary
 
@@ -52,4 +52,4 @@ File Type: DLL
         2000 .pdata
         D000 .rdata
         1000 .reloc
-       3E000 .text
+       40000 .text
