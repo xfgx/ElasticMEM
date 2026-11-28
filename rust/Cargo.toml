@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["elastic-arena", "launcher", "hooktarget", "em-cas", "em-pager", "em-whp-proxy", "em-pagestat"]
+members = ["elastic-arena", "launcher", "hooktarget", "em-cas", "em-pager", "em-whp-proxy", "em-pagestat", "em-presence"]
 
 [profile.release]
 opt-level = 3

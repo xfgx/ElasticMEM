@@ -61,7 +61,7 @@ function Finish([string]$why) {
     else { Say "Пейджер к $($lt.Groups[1].Value)-й секунде: вытеснено $($lt.Groups[2].Value) МиБ, вытеснений $($lt.Groups[3].Value)" }
   }
   Say "ИТОГ: $why"
-  foreach ($f in @(if ($guestRun) { 'em-pager.log', 'qemu-err.txt', 'qemu-out.txt' }) + 'runs.txt') { $p = Join-Path $Work $f; if (Test-Path $p) { Copy-Item $p $rep } }
+  foreach ($f in @(if ($guestRun) { 'em-pager.log', 'qemu-err.txt', 'qemu-out.txt', 'elasticvm-stats.log', 'em-presence.log' }) + 'runs.txt') { $p = Join-Path $Work $f; if (Test-Path $p) { Copy-Item $p $rep } }
   # QEMU на Windows печатает «MADVISE not available» на каждую страницу balloon (освобождает их пейджер): в отчёт — без них
   $qerr = Join-Path $rep 'qemu-err.txt'
   if ((Test-Path $qerr) -and (Get-Item $qerr).Length -gt 1MB) {
@@ -192,26 +192,51 @@ if ($a -notmatch '^[nNнН]') {
 
 # ---------- самопроверка пейджера на настоящем гипервизоре (без Windows-гостя) ----------
 $st = Join-Path $PSScriptRoot 'whp-selftest.exe'
-if ($Mode -eq 'pager' -and (Test-Path $st)) {
-  Say 'Самопроверка пейджера на этом гипервизоре: маленькая ВМ на 60 с, без Windows-гостя.'
-  $env:EM_PAGER = '1'; $env:EM_PAGER_START_DELAY_S = '0'; $env:EM_PAGER_IDLE_MS = '300'; $env:EM_PAGER_LOG = (Join-Path $rep 'selftest-pager.log')
+# RAM на placeholder'ах (восстановление без остановки потоков) — только если самопроверка с ней прошла на этом ПК
+$placeholder = 'on'
+function Invoke-SelfTest([string]$ph, [string]$logName) {
+  $env:EM_PAGER = '1'; $env:EM_PAGER_START_DELAY_S = '0'; $env:EM_PAGER_IDLE_MS = '300'; $env:EM_PAGER_LOG = (Join-Path $rep $logName)
+  $env:EM_PAGER_PLACEHOLDER = $(if ($ph -eq 'on') { '1' } else { '0' })
   Push-Location $PSScriptRoot
   $out = & $st 512 60 2 2>&1
   Pop-Location
-  Remove-Item Env:EM_PAGER, Env:EM_PAGER_START_DELAY_S, Env:EM_PAGER_IDLE_MS, Env:EM_PAGER_LOG -ErrorAction SilentlyContinue
+  Remove-Item Env:EM_PAGER, Env:EM_PAGER_START_DELAY_S, Env:EM_PAGER_IDLE_MS, Env:EM_PAGER_LOG, Env:EM_PAGER_PLACEHOLDER -ErrorAction SilentlyContinue
   $out | ForEach-Object { Say "$_" }
-  $v = "$out"
-  if ($v -match 'verdict=FAIL') { Finish 'самопроверка пейджера на гипервизоре НЕ прошла — гостя с пейджером не запускаю (отчёт с журналом самопроверки)' }
-  elseif ($v -match 'verdict=PASS') { Say 'Самопроверка пройдена.' }
+  $pl = Get-Content (Join-Path $rep $logName) -Raw -ErrorAction SilentlyContinue
+  $atomic = @(([regex]'atomic_restores=(\d+)').Matches("$pl") | ForEach-Object { [int64]$_.Groups[1].Value } | Sort-Object -Descending)[0]
+  [pscustomobject]@{ v = "$out"; ph = ("$pl" -match 'placeholder_ram base='); atomic = [int64]$atomic }
+}
+if ($Mode -eq 'pager' -and (Test-Path $st)) {
+  Say 'Самопроверка пейджера на этом гипервизоре: маленькая ВМ на 60 с, без Windows-гостя (RAM на placeholder''ах).'
+  $t = Invoke-SelfTest 'on' 'selftest-pager.log'
+  if ($t.ph) { Say "RAM на placeholder'ах: да, восстановлений без остановки потоков: $($t.atomic)" } else { Say "RAM на placeholder'ах недоступна на этом ПК (см. selftest-pager.log) — восстановление с остановкой потоков, как раньше" }
+  if ($t.v -match 'verdict=FAIL' -and $t.ph) {
+    Say 'Самопроверка с RAM на placeholder''ах не прошла — повторяю без них.'
+    $placeholder = 'off'
+    $t = Invoke-SelfTest 'off' 'selftest-pager-noph.log'
+  }
+  if (-not $t.ph) { $placeholder = 'off' }
+  if ($t.v -match 'verdict=FAIL') { Finish 'самопроверка пейджера на гипервизоре НЕ прошла — гостя с пейджером не запускаю (отчёт с журналом самопроверки)' }
+  elseif ($t.v -match 'verdict=PASS') { Say 'Самопроверка пройдена.' }
   else { Say 'Самопроверка не выполнилась (см. строку выше) — продолжаю.' }
 }
 
 # ---------- как показывать гостя ----------
 # Edge открывается как опубликованная программа RemoteApp (псевдоним ElasticMem-Edge, путь в госте ищет Prepare-Disk)
 $edgeLine = @($pd | Where-Object { "$_" -like 'EDGE_GUEST_PATH=*' }) | Select-Object -Last 1
+$edgePath = if ($edgeLine) { $edgeLine.Substring('EDGE_GUEST_PATH='.Length) } else { '' }
 if ($edgeLine -eq 'EDGE_GUEST_PATH=' -and $View -ne 'desktop') {
   Say 'Edge на диске гостя не найден — окно только Edge недоступно, будет весь рабочий стол.'
   $View = 'desktop'
+}
+# RemoteApp есть не у всех гостей: в Server Core нет оболочки RAIL (rdpinit/rdpshell) — подключение проходит, а окна
+# нет. Там Edge запускается программой сеанса (alternate shell): окно mstsc, внутри только Edge, без рабочего стола.
+$raLine = @($pd | Where-Object { "$_" -like 'REMOTEAPP=*' }) | Select-Object -Last 1
+$appMode = 'remoteapp'
+if ("$raLine" -like 'REMOTEAPP=unsupported*' -and $edgePath -and $View -ne 'desktop') {
+  $appMode = 'shell'
+  Say "В этом госте нет RemoteApp ($($raLine.Substring(10))): Edge будет запущен как единственная программа сеанса RDP (окно mstsc, без рабочего стола)."
+  if ("$raLine" -match 'server-core') { Say 'Внимание: Microsoft не поддерживает Edge в Server Core. Если окно сразу закроется — Edge здесь не работает; для приложений нужен гость с рабочим столом (Windows 10/11 или Server с «Возможностями рабочего стола»).' }
 }
 if (-not $View) {
   if ($Rdp) { $View = 'desktop' }
@@ -237,7 +262,7 @@ function Start-GuestOnce {
   $script:started = $false
   for ($try = 1; $try -le 2 -and -not $script:started; $try++) {
     try {
-      & (Join-Path $PSScriptRoot 'Start-Guest.ps1') -Vhdx $Vhdx -ResetOverlay -Mode $Mode -Firmware $fw -MemoryMiB $MemoryMiB -Irqchip $script:irq -Headless:($View -eq 'app') -Net $net -Disk $script:disk -Balloon:$useBalloon 2>&1 | ForEach-Object { Say "$_" }
+      & (Join-Path $PSScriptRoot 'Start-Guest.ps1') -Vhdx $Vhdx -ResetOverlay -Mode $Mode -Firmware $fw -MemoryMiB $MemoryMiB -Irqchip $script:irq -Headless:($View -eq 'app') -Net $net -Disk $script:disk -Balloon:$useBalloon -Placeholder $placeholder 2>&1 | ForEach-Object { Say "$_" }
       $script:started = [bool](Get-GuestProcess)
     } catch { Say "Start-Guest: $($_.Exception.Message)" }
     if (-not $script:started) {
@@ -266,7 +291,7 @@ function Test-GuestStopped([string]$when) {
 }
 
 # ---------- ожидание загрузки гостя ----------
-Say "Жду загрузки гостя (RDP на 127.0.0.1:13389, до $BootTimeoutMin мин). В окне QEMU виден ход загрузки."
+Say "Жду загрузки гостя (RDP на 127.0.0.1:13389, до $BootTimeoutMin мин).$(if ($Engine -ne 'elasticvm') { ' В окне QEMU виден ход загрузки.' } else { ' ElasticVM без своего окна: гость появится в окне RDP.' })"
 $t0 = Get-Date
 $booted = $false
 while (((Get-Date) - $t0).TotalMinutes -lt $BootTimeoutMin) {
@@ -294,11 +319,12 @@ if (-not $booted) { Say 'RDP не ответил: замеряю всё равн
 if ($Rdp) { & (Join-Path $PSScriptRoot 'Open-App.ps1') -Rdp $Rdp }
 elseif ($booted -and $View -eq 'app') {
   if (-not $edgeLine) { Say 'Подготовка диска в этом запуске пропущена: Edge откроется, только если диск уже готовили этим набором.' }
-  & (Join-Path $PSScriptRoot 'Open-App.ps1') -Program '||ElasticMem-Edge' *>&1 | ForEach-Object { Say "$_" }
+  if ($appMode -eq 'shell') { & (Join-Path $PSScriptRoot 'Open-App.ps1') -Program $edgePath -Shell *>&1 | ForEach-Object { Say "$_" } }
+  else { & (Join-Path $PSScriptRoot 'Open-App.ps1') -Program '||ElasticMem-Edge' *>&1 | ForEach-Object { Say "$_" } }
   Say 'Открываю только окно Edge из гостя. Введите логин и пароль учётной записи гостя; предупреждение о неизвестном издателе подключения — нормально, нажмите «Подключить».'
   $q = Read-Host 'Окно Edge открылось? Если нет, введите n — откроется весь рабочий стол гостя [Y/n]'
   if ($q -match '^[nNнН]') {
-    Say 'Окно Edge не открылось — открываю весь рабочий стол гостя. Частые причины: автовход в госте (уже открыт рабочий стол), диск не подготовлен для RemoteApp, Edge в другой папке.'
+    Say 'Окно Edge не открылось — открываю весь рабочий стол гостя. Частые причины: гость без RemoteApp и без рабочего стола (Server Core — см. строку REMOTEAPP выше), автовход в госте (уже открыт рабочий стол), диск не подготовлен для RemoteApp, Edge в другой папке.'
     # закрыть только наше окно RemoteApp (app.rdp), другие подключения RDP на этом ПК не трогать
     Get-CimInstance Win32_Process -Filter "Name='mstsc.exe'" -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -match 'app\.rdp' } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -309,7 +335,7 @@ elseif ($booted) {
   Start-Process mstsc.exe -ArgumentList '/v:127.0.0.1:13389'
   Say 'Открыл удалённый рабочий стол гостя (mstsc). Войдите учётной записью администратора гостя.'
 }
-if ($View -eq 'desktop') { Say 'Войти в гостя можно и прямо в окне QEMU. Запустите там приложения, которыми пользуетесь (браузер и т. п.).' }
+if ($View -eq 'desktop') { Say "$(if ($Engine -ne 'elasticvm') { 'Войти в гостя можно и прямо в окне QEMU. ' })Запустите в госте приложения, которыми пользуетесь (браузер и т. п.)." }
 # (переменные PowerShell не различают регистр: $mode — это тот же $Mode с ValidateSet, поэтому другое имя)
 $what = if ($Mode -eq 'pager') { 'пейджера' } else { 'гостя без пейджера' }
 Say "Замер $what $Minutes мин. Пользуйтесь приложениями в госте как обычно."

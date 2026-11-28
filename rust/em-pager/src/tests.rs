@@ -12,6 +12,9 @@ struct Sim {
     ro: RefCell<Vec<bool>>,
     /// Сколько следующих коммитов отказать (модель исчерпанного лимита выделения памяти ОС).
     fail_commits: std::cell::Cell<u32>,
+    /// Модель RAM на placeholder'ах: восстановление подстановкой, без freeze (freeze тогда — ошибка теста).
+    atomic: std::cell::Cell<bool>,
+    freezes: std::cell::Cell<u32>,
 }
 
 impl Sim {
@@ -61,6 +64,27 @@ impl Ops for Sim {
     fn protect_rw(&self, h: *mut u8, len: usize) {
         let p = self.hp(h);
         self.ro.borrow_mut()[p..p + len / PAGE].fill(false);
+    }
+    fn freeze(&self) {
+        self.freezes.set(self.freezes.get() + 1);
+    }
+    fn can_atomic_fill(&self, _h: *mut u8, _len: usize) -> bool {
+        self.atomic.get()
+    }
+    fn atomic_fill(&self, h: *mut u8, data: &[u8]) -> Option<bool> {
+        if !self.atomic.get() {
+            return None;
+        }
+        if self.fail_commits.get() > 0 {
+            self.fail_commits.set(self.fail_commits.get() - 1);
+            return Some(false);
+        }
+        let p = self.hp(h);
+        assert!(self.committed.borrow()[p..p + data.len() / PAGE].iter().all(|&c| !c), "подстановка поверх живой памяти");
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), h, data.len()) };
+        self.committed.borrow_mut()[p..p + data.len() / PAGE].fill(true);
+        self.ro.borrow_mut()[p..p + data.len() / PAGE].fill(false);
+        Some(true)
     }
 }
 
@@ -117,7 +141,7 @@ fn setup_pf(mib: usize, ghost: bool, prefetch: usize) -> (Mem, Sim, Core) {
         }
     }
     let base = mem.as_mut_ptr() as usize;
-    let sim = Sim { base, gpa0: 0x1_0000_0000, mapped: RefCell::new(vec![true; pages]), committed: RefCell::new(vec![true; pages]), ro: RefCell::new(vec![false; pages]), fail_commits: std::cell::Cell::new(0) };
+    let sim = Sim { base, gpa0: 0x1_0000_0000, mapped: RefCell::new(vec![true; pages]), committed: RefCell::new(vec![true; pages]), ro: RefCell::new(vec![false; pages]), fail_commits: std::cell::Cell::new(0), atomic: std::cell::Cell::new(false), freezes: std::cell::Cell::new(0) };
     let cfg = Cfg { cluster_pages: 16, idle_ms: 100, min_range_bytes: 1 << 20, keep_ghost: ghost, prefetch_depth: prefetch, coaccess_ms: 50 };
     let mut core = Core::new(cfg, CasStore::new(Box::new(Lz4), Config::default()));
     assert!(core.add_range(sim.gpa0, base as *mut u8, (pages * PAGE) as u64, true));
@@ -126,7 +150,12 @@ fn setup_pf(mib: usize, ghost: bool, prefetch: usize) -> (Mem, Sim, Core) {
 
 /// Гость и VMM пишут в память, пейджер параллельно пробует и вытесняет; в конце память == тень.
 fn run(ghost: bool) -> Stats {
+    run_with(ghost, false)
+}
+
+fn run_with(ghost: bool, atomic: bool) -> Stats {
     let (mem, sim, mut core) = setup(16, ghost);
+    sim.atomic.set(atomic);
     let pages = mem.len() / 512;
     let mut shadow: Vec<u64> = mem.to_vec();
     let base = sim.base;
@@ -184,7 +213,66 @@ fn run(ghost: bool) -> Stats {
     let bad = (0..pages).filter(|&p| mem[p * 512..(p + 1) * 512] != shadow[p * 512..(p + 1) * 512]).count();
     assert_eq!(bad, 0, "pages differ after del_range");
     assert_eq!(core.cas.stats().live_entries, 0, "все записи хранилища освобождены");
+    if atomic {
+        assert_eq!(sim.freezes.get(), 0, "восстановление подстановкой не останавливает потоки");
+        assert!(st.atomic_restores > 0);
+    }
     st
+}
+
+/// RAM на placeholder'ах: тот же стенд без потерь, ни одной остановки потоков.
+#[test]
+fn placeholder_restores_are_lossless_without_freezing_threads() {
+    run_with(false, true);
+}
+
+/// Подстановка не удалась на середине пачки: уже подставленные снова отданы, пачка остаётся Evicted, без потерь.
+#[test]
+fn placeholder_restore_failure_is_all_or_nothing() {
+    let (mem, sim, mut core) = setup(2, false);
+    sim.atomic.set(true);
+    let shadow: Vec<u64> = mem.to_vec();
+    let (mut probe, mut idle) = (Vec::new(), Vec::new());
+    core.candidates(0, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 0, &sim);
+    }
+    probe.clear();
+    core.candidates(500, 0, 100_000, &mut probe, &mut idle);
+    let ev: Vec<(usize, usize)> = idle.iter().copied().filter(|&(ri, cl)| core.evict(ri, cl, 500, &sim)).collect();
+    assert!(ev.len() >= 4);
+    for &(ri, cl) in &ev[..4] {
+        core.ranges[ri].last_hot[cl] = 400; // недавно нужные — пойдут в wake_restore пачкой
+    }
+    sim.fail_commits.set(0);
+    // вторая подстановка пачки откажет
+    struct FailSecond<'a>(&'a Sim, std::cell::Cell<u32>);
+    impl Ops for FailSecond<'_> {
+        fn map(&self, g: u64, h: *mut u8, l: usize, w: bool) -> bool { self.0.map(g, h, l, w) }
+        fn unmap(&self, g: u64, l: usize) -> bool { self.0.unmap(g, l) }
+        fn commit(&self, h: *mut u8, l: usize) -> bool { self.0.commit(h, l) }
+        fn decommit(&self, h: *mut u8, l: usize) { self.0.decommit(h, l) }
+        fn protect_ro(&self, h: *mut u8, l: usize) { self.0.protect_ro(h, l) }
+        fn protect_rw(&self, h: *mut u8, l: usize) { self.0.protect_rw(h, l) }
+        fn freeze(&self) { self.0.freeze() }
+        fn can_atomic_fill(&self, h: *mut u8, l: usize) -> bool { self.0.can_atomic_fill(h, l) }
+        fn atomic_fill(&self, h: *mut u8, d: &[u8]) -> Option<bool> {
+            self.1.set(self.1.get() + 1);
+            if self.1.get() == 2 { Some(false) } else { self.0.atomic_fill(h, d) }
+        }
+    }
+    let f = FailSecond(&sim, std::cell::Cell::new(0));
+    let batch = core.wake_set(4, 600, 600_000);
+    assert_eq!(batch.len(), 4);
+    assert!(core.wake_restore(&batch, 600, &f).is_err());
+    assert!(batch.iter().all(|&(ri, cl)| core.ranges[ri].st[cl] == Cl::Evicted));
+    assert!(batch.iter().all(|&(_, cl)| !sim.committed.borrow()[cl * 16]), "подставленная часть пачки снова отдана");
+    assert_eq!(core.wake_restore(&batch, 700, &sim).unwrap(), 4);
+    assert_eq!(sim.freezes.get(), 0);
+    let pages = mem.len() / 512;
+    core.del_range(sim.gpa0, (pages * PAGE) as u64, &sim).unwrap();
+    let bad = (0..pages).filter(|&p| mem[p * 512..(p + 1) * 512] != shadow[p * 512..(p + 1) * 512]).count();
+    assert_eq!(bad, 0);
 }
 
 #[test]
@@ -402,4 +490,138 @@ fn restore_without_os_memory_is_retryable_and_lossless() {
     assert!(core.on_exit(ri, cl, 5200, 0, &sim).unwrap(), "повтор, когда память есть");
     let n = core.cfg.cluster_pages;
     assert_eq!(&mem[cl * n * 512..(cl + 1) * n * 512], &snapshot[cl * n * 512..(cl + 1) * n * 512], "байты без потерь");
+}
+
+
+/// Присутствие: в focus пейджер не пробует; при возвращении пользователя тёплый рабочий набор возвращается
+/// заранее (без exit'ов гостя), холодное остаётся вытесненным; байты целы.
+#[test]
+fn focus_stops_probing_and_wake_restores_warm_set_only() {
+    let (mem, sim, mut core) = setup(4, false);
+    let shadow: Vec<u64> = mem.to_vec();
+    let pages = mem.len() / 512;
+    let (mut probe, mut idle) = (Vec::new(), Vec::new());
+    // t=0: пробуем всё; гость трогает кластеры 0..8 — они тёплые (backoff > 0)
+    core.candidates(0, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 0, &sim);
+    }
+    let ri = probe[0].0;
+    for cl in 0..8 {
+        assert!(core.on_exit(ri, cl, 10, 0, &sim).unwrap());
+    }
+    // t=200: нетронутые вытесняются (холодные)
+    probe.clear();
+    idle.clear();
+    core.candidates(200, 0, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &idle {
+        core.evict(ri, cl, 200, &sim);
+    }
+    // t=2100: срок тёплых подошёл — проба; t=2300: пользователь отошёл, они тоже вытеснены
+    probe.clear();
+    idle.clear();
+    core.candidates(2100, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 2100, &sim);
+    }
+    probe.clear();
+    idle.clear();
+    core.candidates(2300, 0, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &idle {
+        core.evict(ri, cl, 2300, &sim);
+    }
+    let warm: Vec<usize> = (0..8).filter(|&cl| core.ranges[ri].st[cl] == Cl::Evicted).collect();
+    assert!(warm.len() >= 6, "тёплые кластеры вытеснены: {warm:?}");
+
+    // проба, идущая в момент возвращения пользователя, отменяется без exit'а
+    let one = (ri, 20);
+    if core.ranges[ri].st[20] == Cl::Evicted {
+        assert!(core.on_exit(ri, 20, 2350, 0, &sim).unwrap()); // гость вернул холодный кластер
+    }
+    core.ranges[ri].next_probe[20] = 0;
+    assert!(core.begin_probe(ri, 20, 2400, &sim));
+    let evicted_before = core.stats().evicted_cl;
+    assert!(core.set_focus(true, &sim) >= 1);
+    assert_eq!(core.ranges[one.0].st[one.1], Cl::Resident);
+    assert!(sim.mapped.borrow()[one.1 * 16]);
+
+    // focus: ни кандидатов, ни проб
+    probe.clear();
+    idle.clear();
+    core.candidates(1_000_000, 100_000, 100_000, &mut probe, &mut idle);
+    assert!(probe.is_empty() && idle.is_empty());
+    assert!(!core.begin_probe(ri, 10, 1_000_000, &sim));
+
+    // возвращение: только тёплые, горячие первыми
+    let ws = core.wake_set(1 << 20, 2500, 600_000);
+    assert_eq!(ws.len(), warm.len(), "в наборе пробуждения только тёплые: {ws:?}");
+    assert!(ws.iter().all(|&(r, cl)| r == ri && cl < 8));
+    let exits_before = core.stats().exit_restores;
+    let mut n = 0;
+    for ch in ws.chunks(3) {
+        n += core.wake_restore(ch, 2500, &sim).unwrap();
+    }
+    assert_eq!(n, warm.len());
+    for &cl in &warm {
+        for k in 0..16 {
+            let p = cl * 16 + k;
+            assert!(sim.mapped.borrow()[p] && sim.committed.borrow()[p]);
+            assert_eq!(mem[p * 512..(p + 1) * 512], shadow[p * 512..(p + 1) * 512], "страница {p} после пробуждения");
+        }
+    }
+    let st = core.stats();
+    assert_eq!(st.exit_restores, exits_before, "пробуждение без exit'ов гостя");
+    assert_eq!(st.evicted_cl, evicted_before - warm.len() as u64, "холодное осталось вытесненным");
+    assert!(st.evicted_cl > 0 && st.focus && st.wakes == 1 && st.wake_restored == warm.len() as u64);
+    // повторное пробуждение ничего не делает, away снова разрешает пробы
+    assert_eq!(core.wake_restore(&ws, 2600, &sim).unwrap(), 0);
+    core.set_focus(false, &sim);
+    probe.clear();
+    idle.clear();
+    core.candidates(1_000_000, 100_000, 100_000, &mut probe, &mut idle);
+    assert!(!probe.is_empty());
+    core.del_range(sim.gpa0, (pages * PAGE) as u64, &sim).unwrap();
+    let bad = (0..pages).filter(|&p| mem[p * 512..(p + 1) * 512] != shadow[p * 512..(p + 1) * 512]).count();
+    assert_eq!(bad, 0);
+}
+
+
+/// Набор пробуждения — только недавно нужное (окно), свежее первым, с ограничением; отмена проб — порциями.
+#[test]
+fn wake_set_takes_recent_first_and_probes_cancel_in_chunks() {
+    let (_mem, sim, mut core) = setup(4, false);
+    let (mut probe, mut idle) = (Vec::new(), Vec::new());
+    core.candidates(0, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 0, &sim);
+    }
+    let total = core.probing_count();
+    assert!(total > 10);
+    core.set_focus_flag(true);
+    assert_eq!(core.cancel_probes(5, &sim), 5);
+    assert_eq!(core.probing_count(), total - 5);
+    while core.cancel_probes(5, &sim) == 5 {}
+    assert_eq!(core.probing_count(), 0);
+    assert_eq!(core.stats().wakes, 1);
+    core.set_focus_flag(false);
+    // всё в пробу и вытеснение; «гость возвращал» 0..3 давно, 4..7 недавно
+    probe.clear();
+    core.candidates(10, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 10, &sim);
+    }
+    probe.clear();
+    idle.clear();
+    core.candidates(500, 0, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &idle {
+        core.evict(ri, cl, 500, &sim);
+    }
+    let ri = idle[0].0;
+    for cl in 0..8 {
+        assert_eq!(core.ranges[ri].st[cl], Cl::Evicted);
+        core.ranges[ri].last_hot[cl] = if cl < 4 { 1 } else { 900_000 + cl as u64 };
+    }
+    let ws = core.wake_set(100, 1_000_000, 600_000);
+    assert_eq!(ws, vec![(ri, 7), (ri, 6), (ri, 5), (ri, 4)], "только недавние, свежие первыми");
+    assert_eq!(core.wake_set(2, 1_000_000, 600_000), vec![(ri, 7), (ri, 6)]);
 }

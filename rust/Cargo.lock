@@ -80,6 +80,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "em-presence"
+version = "0.1.0"
+
+[[package]]
 name = "em-whp-proxy"
 version = "0.1.0"
 dependencies = [

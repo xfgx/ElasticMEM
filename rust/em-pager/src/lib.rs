@@ -54,6 +54,16 @@ pub trait Ops {
     /// восстановлением: ОС считает свежезакоммиченную страницу доступной (demand-zero) ещё до заполнения.
     fn freeze(&self) {}
     fn thaw(&self) {}
+    /// Атомарное восстановление: память кластера появляется по адресу сразу с данными (RAM на placeholder'ах:
+    /// заполненная секция подставляется на место одной операцией), поэтому останавливать потоки не нужно.
+    /// Some(true) — подставлено, Some(false) — ОС не дала память, None — для этого адреса не поддерживается.
+    fn atomic_fill(&self, _hva: *mut u8, _data: &[u8]) -> Option<bool> {
+        None
+    }
+    /// Поддерживается ли atomic_fill для этого кластера (не меняя его).
+    fn can_atomic_fill(&self, _hva: *mut u8, _len: usize) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +87,8 @@ pub struct Range {
     pf: Vec<bool>,           // по кластеру: восстановлен prefetch'ем и ещё не тронут гостем
     /// По кластеру: до какого момента (мс) кластер нельзя пробовать и вытеснять — он буфер ввода-вывода VMM.
     pin_until: Vec<u64>,
+    /// По кластеру: когда гость последний раз его возвращал (мс, 0 — ни разу). По нему — набор пробуждения.
+    pub last_hot: Vec<u64>,
 }
 
 /// Сколько держать буфер ввода-вывода резидентным после вызова ReadFile/WriteFile (асинхронный ввод-вывод
@@ -115,6 +127,17 @@ pub struct Stats {
 
     /// Гистограмма времени восстановления: корзина k — до 2^(k+1) мкс.
     pub restore_us_hist: [u64; 24],
+
+    /// Присутствие (focus): пользователь сейчас работает с окном гостя — пробы и вытеснение остановлены.
+    pub focus: bool,
+    /// Сколько раз пользователь возвращался к окну гостя (переход away -> focus).
+    pub wakes: u64,
+    /// Восстановления без остановки потоков (RAM на placeholder'ах).
+    pub atomic_restores: u64,
+    /// Тёплые кластеры, возвращённые заранее при возвращении пользователя (до обращения гостя).
+    pub wake_restored: u64,
+    /// Пробы, отменённые при переходе в focus (кластер снова отображён гостю без exit'а).
+    pub probes_cancelled: u64,
 }
 
 pub struct Core {
@@ -142,6 +165,8 @@ pub struct Core {
     acc: std::collections::HashMap<u32, (f64, f64)>, // по потоку: (попадания, проверки) с затуханием
     pf_n: u64,
     shadow_until: u64, // пока идёт проверка, prefetch не выполняется вовсе — иначе он сам «съедал» бы проверяемые запросы
+    /// Присутствие пользователя (см. set_focus): пока true, пейджер не пробует и не вытесняет.
+    focus: bool,
 }
 
 pub const HOLD_NAMES: [&str; 6] = ["exit", "veh", "evict", "probe", "scan", "maintain"];
@@ -172,7 +197,7 @@ fn grow(b: u32) -> u32 {
 
 impl Core {
     pub fn new(cfg: Cfg, cas: CasStore) -> Self {
-        Core { cfg, cas, ranges: Vec::new(), st: Stats::default(), cursor: (0, 0), ghost_fifo: Default::default(), ghost_live: 0, scratch: Vec::new(), restore_us: Vec::new(), restore_n: 0, wait_us: Vec::new(), wait_n: 0, hold_us: Default::default(), hold_n: [0; 6], succ: Default::default(), last_restore: Default::default(), pending: Vec::new(), acc: Default::default(), pf_n: 0, shadow_until: 0 }
+        Core { cfg, cas, ranges: Vec::new(), st: Stats::default(), cursor: (0, 0), ghost_fifo: Default::default(), ghost_live: 0, scratch: Vec::new(), restore_us: Vec::new(), restore_n: 0, wait_us: Vec::new(), wait_n: 0, hold_us: Default::default(), hold_n: [0; 6], succ: Default::default(), last_restore: Default::default(), pending: Vec::new(), acc: Default::default(), pf_n: 0, shadow_until: 0, focus: false }
     }
 
     fn clb(&self) -> u64 {
@@ -201,6 +226,7 @@ impl Core {
             ghost: if self.cfg.keep_ghost { vec![None; pages] } else { Vec::new() },
             pf: vec![false; n],
             pin_until: vec![0; n],
+            last_hot: vec![0; n],
         });
         managed
     }
@@ -326,6 +352,28 @@ impl Core {
                 }
             }
         }
+        if cls.iter().all(|&(ri, cl)| ops.can_atomic_fill(self.cl_addr(ri, cl).1, cb)) {
+            // Без остановки потоков: до подстановки адрес недоступен (placeholder) — поток VMM, который туда
+            // обратится, встанет в VEH на замке пейджера и повторит обращение уже по восстановленной памяти.
+            let mut done = 0;
+            for (j, &(ri, cl)) in cls.iter().enumerate() {
+                if ops.atomic_fill(self.cl_addr(ri, cl).1, &buf[j * cb..(j + 1) * cb]) != Some(true) {
+                    break;
+                }
+                done += 1;
+            }
+            if done < cls.len() {
+                for &(pri, pcl) in &cls[..done] {
+                    ops.decommit(self.cl_addr(pri, pcl).1, cb); // всё или ничего, как в пути с остановкой
+                }
+                self.scratch = buf;
+                return Err(CasError::NoMemory);
+            }
+            self.scratch = buf;
+            self.st.atomic_restores += cls.len() as u64;
+            self.finish_restore(cls);
+            return Ok(());
+        }
         ops.freeze();
         let mut ok = true;
         for (j, &(ri, cl)) in cls.iter().enumerate() {
@@ -346,6 +394,13 @@ impl Core {
         if !ok {
             return Err(CasError::NoMemory);
         }
+        self.finish_restore(cls);
+        Ok(())
+    }
+
+    /// Учёт восстановленных кластеров: ссылки хранилища освобождаются (или остаются базой временно́й дельты).
+    fn finish_restore(&mut self, cls: &[(usize, usize)]) {
+        let n = self.cfg.cluster_pages;
         for &(ri, cl) in cls {
             for k in 0..n {
                 let pi = cl * n + k;
@@ -360,7 +415,6 @@ impl Core {
             }
             self.ranges[ri].st[cl] = Cl::Resident;
         }
-        Ok(())
     }
 
     fn ckey(ri: usize, cl: usize) -> u64 {
@@ -475,6 +529,7 @@ impl Core {
 
     fn mark_hot(&mut self, ri: usize, cl: usize, now: u64) {
         let r = &mut self.ranges[ri];
+        r.last_hot[cl] = now.max(1);
         r.backoff[cl] = grow(r.backoff[cl]);
         r.next_probe[cl] = now + r.backoff[cl] as u64;
     }
@@ -560,11 +615,104 @@ impl Core {
         }
     }
 
+    // ---------------- присутствие пользователя (focus / away) ----------------
+    //
+    // Хост видит ввод пользователя раньше гостя и знает то, чего не знают ни гость, ни Dynamic Memory Hyper-V:
+    // смотрит ли человек сейчас на окно ВМ. Пока смотрит (focus), любая проба — это риск exit'а прямо под рукой
+    // пользователя, поэтому пейджер в focus не трогает память гостя вовсе. Память освобождается, пока человек
+    // отошёл (away). А при возвращении весь тёплый рабочий набор (кластеры, которые гость уже хотя бы раз
+    // возвращал) восстанавливается пачками заранее, параллельно с тем, как ввод идёт к гостю по RDP, — гость
+    // находит свою память на месте, без тысяч exit'ов по одному кластеру.
+
+    /// Включить/выключить focus. При включении все идущие пробы отменяются: кластер снова отображён гостю,
+    /// байты не трогались. Возвращает число отменённых проб.
+    pub fn set_focus(&mut self, on: bool, ops: &dyn Ops) -> usize {
+        self.set_focus_flag(on);
+        if !on {
+            return 0;
+        }
+        self.cancel_probes(usize::MAX, ops)
+    }
+
+    /// Только флаг (дёшево, под замком на микросекунды); пробы отменяет cancel_probes порциями.
+    pub fn set_focus_flag(&mut self, on: bool) {
+        if on && !self.focus {
+            self.st.wakes += 1;
+        }
+        self.focus = on;
+    }
+
+    /// Отменить до max идущих проб (кластер снова отображён гостю). На ПК одна отмена всех проб разом держала
+    /// замок пейджера десятки мс (26 961 проба, lock_wait_p99 71 мс) — поэтому порциями, замок между ними отпускается.
+    pub fn cancel_probes(&mut self, max: usize, ops: &dyn Ops) -> usize {
+        let mut n = 0;
+        'all: for ri in 0..self.ranges.len() {
+            for cl in 0..self.ranges[ri].st.len() {
+                if n >= max {
+                    break 'all;
+                }
+                if self.ranges[ri].st[cl] == Cl::Probing && self.remap_cl(ri, cl, ops) {
+                    self.ranges[ri].st[cl] = Cl::Resident;
+                    n += 1;
+                }
+            }
+        }
+        self.st.probes_cancelled += n as u64;
+        n
+    }
+
+    /// Сколько кластеров сейчас в пробе (сняты с отображения гостя, ещё не вытеснены).
+    pub fn probing_count(&self) -> usize {
+        self.ranges.iter().map(|r| r.st.iter().filter(|&&c| c == Cl::Probing).count()).sum()
+    }
+
+    pub fn focus(&self) -> bool {
+        self.focus
+    }
+
+    /// Набор пробуждения: вытесненные кластеры, которые гость возвращал за последние window_ms (недавний рабочий
+    /// набор), самые свежие первыми, не больше max. Раньше брались все когда-либо тёплые — на ПК это было 733 МиБ
+    /// за 16 возвращений, лишняя работа ровно в тот момент, когда пользователь вернулся.
+    /// Холодное и давно не нужное остаётся вытесненным — это и есть освобождённая память.
+    pub fn wake_set(&self, max: usize, now: u64, window_ms: u64) -> Vec<(usize, usize)> {
+        let mut v: Vec<(u64, usize, usize)> = Vec::new();
+        for (ri, r) in self.ranges.iter().enumerate() {
+            for cl in 0..r.st.len() {
+                let t = r.last_hot[cl];
+                if r.st[cl] == Cl::Evicted && t > 0 && now.saturating_sub(t) <= window_ms {
+                    v.push((t, ri, cl));
+                }
+            }
+        }
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v.into_iter().take(max).map(|(_, ri, cl)| (ri, cl)).collect()
+    }
+
+    /// Восстановить пачку из wake_set заранее (одна остановка потоков) и отобразить гостю. Кластеры, которые за
+    /// это время уже вернул exit, пропускаются. Следующая проба — не раньше обычного срока кластера.
+    pub fn wake_restore(&mut self, cls: &[(usize, usize)], now: u64, ops: &dyn Ops) -> Result<usize, CasError> {
+        let todo: Vec<(usize, usize)> = cls.iter().copied()
+            .filter(|&(ri, cl)| ri < self.ranges.len() && cl < self.ranges[ri].st.len() && self.ranges[ri].st[cl] == Cl::Evicted)
+            .collect();
+        if todo.is_empty() {
+            return Ok(0);
+        }
+        self.restore_batch(&todo, ops)?;
+        for &(ri, cl) in &todo {
+            self.map_cl(ri, cl, ops);
+            let r = &mut self.ranges[ri];
+            r.next_probe[cl] = now + r.backoff[cl] as u64;
+            r.pf[cl] = true; // проба потом покажет, понадобился ли он гостю (prefetch_used)
+        }
+        self.st.wake_restored += todo.len() as u64;
+        Ok(todo.len())
+    }
+
     /// Кандидаты за один проход: пробовать (Resident, срок подошёл) и вытеснять (Probing дольше idle_ms).
-    /// Сканирует не больше `scan` кластеров от курсора по кругу.
+    /// В focus кандидатов нет. Сканирует не больше `scan` кластеров от курсора по кругу.
     pub fn candidates(&mut self, now: u64, budget: usize, scan: usize, probe: &mut Vec<(usize, usize)>, idle: &mut Vec<(usize, usize)>) {
         let total: usize = self.ranges.iter().map(|r| r.st.len()).sum();
-        if total == 0 {
+        if total == 0 || self.focus {
             return;
         }
         let (mut ri, mut cl) = self.cursor;
@@ -593,7 +741,7 @@ impl Core {
             return false;
         }
         let r = &self.ranges[ri];
-        if r.st[cl] != Cl::Resident || now < r.next_probe[cl] || now < r.pin_until[cl] {
+        if self.focus || r.st[cl] != Cl::Resident || now < r.next_probe[cl] || now < r.pin_until[cl] {
             return false;
         }
         let (g, _) = self.cl_addr(ri, cl);
@@ -739,6 +887,7 @@ impl Core {
 
     pub fn stats(&self) -> Stats {
         let mut s = self.st.clone();
+        s.focus = self.focus;
         s.guest_bytes = 0;
         s.resident_cl = 0;
         s.probing_cl = 0;

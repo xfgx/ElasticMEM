@@ -1,0 +1,2 @@
+EM_WHP_PROXY ram_hooks virtual_alloc=true virtual_free=true
+EM_WHP_PROXY loaded real_whp=ok pager_enabled=true
