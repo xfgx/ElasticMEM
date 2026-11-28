@@ -12,39 +12,40 @@ File Type: DLL
     FFFFFFFF time date stamp
         0.00 version
            1 ordinal base
-          28 number of functions
-          28 number of names
+          29 number of functions
+          29 number of names
 
     ordinal hint RVA      name
 
-          1    0 00001000 WHvCancelRunVirtualProcessor
-          2    1 00001070 WHvCreatePartition
-          3    2 000010E0 WHvCreateVirtualProcessor
-          4    3 00001150 WHvDeletePartition
-          5    4 000011C0 WHvDeleteVirtualProcessor
-          6    5 00001230 WHvGetCapability
-          7    6 000012A0 WHvGetPartitionProperty
-          8    7 00001310 WHvGetVirtualProcessorCpuidOutput
-          9    8 00001380 WHvGetVirtualProcessorInterruptControllerState2
-         10    9 000013F0 WHvGetVirtualProcessorRegisters
-         11    A 00001460 WHvGetVirtualProcessorState
-         12    B 000014D0 WHvGetVirtualProcessorXsaveState
-         13    C 00001540 WHvMapGpaRange
-         14    D 00003E70 WHvQueryGpaRangeDirtyBitmap
-         15    E 00003EE0 WHvRegisterPartitionDoorbellEvent
-         16    F 00003F50 WHvRequestInterrupt
-         17   10 00003FC0 WHvResetPartition
-         18   11 00004030 WHvRunVirtualProcessor
-         19   12 00005050 WHvSetPartitionProperty
-         20   13 000050C0 WHvSetVirtualProcessorInterruptControllerState2
-         21   14 00005130 WHvSetVirtualProcessorRegisters
-         22   15 000051A0 WHvSetVirtualProcessorState
-         23   16 00005210 WHvSetVirtualProcessorXsaveState
-         24   17 00005280 WHvSetupPartition
-         25   18 000052F0 WHvSuspendPartitionTime
-         26   19 00005360 WHvTranslateGva
-         27   1A 000053D0 WHvUnmapGpaRange
-         28   1B 00005D60 WHvUnregisterPartitionDoorbellEvent
+          1    0 00001000 DllMain
+          2    1 000011F0 WHvCancelRunVirtualProcessor
+          3    2 00001260 WHvCreatePartition
+          4    3 000012D0 WHvCreateVirtualProcessor
+          5    4 00001340 WHvDeletePartition
+          6    5 000013B0 WHvDeleteVirtualProcessor
+          7    6 00001420 WHvGetCapability
+          8    7 00001490 WHvGetPartitionProperty
+          9    8 00001500 WHvGetVirtualProcessorCpuidOutput
+         10    9 00001570 WHvGetVirtualProcessorInterruptControllerState2
+         11    A 000015E0 WHvGetVirtualProcessorRegisters
+         12    B 00001650 WHvGetVirtualProcessorState
+         13    C 000016C0 WHvGetVirtualProcessorXsaveState
+         14    D 00001730 WHvMapGpaRange
+         15    E 00004060 WHvQueryGpaRangeDirtyBitmap
+         16    F 000040D0 WHvRegisterPartitionDoorbellEvent
+         17   10 00004140 WHvRequestInterrupt
+         18   11 000041B0 WHvResetPartition
+         19   12 00004220 WHvRunVirtualProcessor
+         20   13 00005240 WHvSetPartitionProperty
+         21   14 000052B0 WHvSetVirtualProcessorInterruptControllerState2
+         22   15 00005320 WHvSetVirtualProcessorRegisters
+         23   16 00005390 WHvSetVirtualProcessorState
+         24   17 00005400 WHvSetVirtualProcessorXsaveState
+         25   18 00005470 WHvSetupPartition
+         26   19 000054E0 WHvSuspendPartitionTime
+         27   1A 00005550 WHvTranslateGva
+         28   1B 000055C0 WHvUnmapGpaRange
+         29   1C 00005F50 WHvUnregisterPartitionDoorbellEvent
 
   Summary
 

@@ -10,7 +10,7 @@
    Compiling sha2 v0.10.9
    Compiling em-cas v0.1.0 (D:\a\ElasticMEM\ElasticMEM\rust\em-cas)
    Compiling em-pager v0.1.0 (D:\a\ElasticMEM\ElasticMEM\rust\em-pager)
-    Finished `release` profile [optimized] target(s) in 16.76s
+    Finished `release` profile [optimized] target(s) in 13.28s
      Running unittests src\lib.rs (rust\target\release\build\em-pager/6473917e477aee62\out\em_pager-6473917e477aee62.exe)
 
 running 12 tests
@@ -20,14 +20,14 @@ test tests::corrupted_store_fails_closed ... ok
 test tests::io_buffer_is_restored_and_pinned ... ok
 test tests::focus_stops_probing_and_wake_restores_warm_set_only ... ok
 test tests::placeholder_restore_failure_is_all_or_nothing ... ok
-test tests::pager_is_lossless_under_guest_and_host_access ... ok
 test tests::pager_with_temporal_delta_is_lossless ... ok
+test tests::pager_is_lossless_under_guest_and_host_access ... ok
 test tests::restore_without_os_memory_is_retryable_and_lossless ... ok
 test tests::second_vcpu_exit_on_already_restored_cluster_is_handled ... ok
 test tests::placeholder_restores_are_lossless_without_freezing_threads ... ok
 test tests::coaccess_prefetch_cuts_restore_exits ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
 
      Running unittests src\main.rs (rust\target\release\build\em-presence/05f69f904c748b2b\out\em_presence-05f69f904c748b2b.exe)
 
