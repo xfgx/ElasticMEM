@@ -12,6 +12,9 @@ struct Sim {
     ro: RefCell<Vec<bool>>,
     /// Сколько следующих коммитов отказать (модель исчерпанного лимита выделения памяти ОС).
     fail_commits: std::cell::Cell<u32>,
+    /// Модель RAM на placeholder'ах: восстановление подстановкой, без freeze (freeze тогда — ошибка теста).
+    atomic: std::cell::Cell<bool>,
+    freezes: std::cell::Cell<u32>,
 }
 
 impl Sim {
@@ -61,6 +64,27 @@ impl Ops for Sim {
     fn protect_rw(&self, h: *mut u8, len: usize) {
         let p = self.hp(h);
         self.ro.borrow_mut()[p..p + len / PAGE].fill(false);
+    }
+    fn freeze(&self) {
+        self.freezes.set(self.freezes.get() + 1);
+    }
+    fn can_atomic_fill(&self, _h: *mut u8, _len: usize) -> bool {
+        self.atomic.get()
+    }
+    fn atomic_fill(&self, h: *mut u8, data: &[u8]) -> Option<bool> {
+        if !self.atomic.get() {
+            return None;
+        }
+        if self.fail_commits.get() > 0 {
+            self.fail_commits.set(self.fail_commits.get() - 1);
+            return Some(false);
+        }
+        let p = self.hp(h);
+        assert!(self.committed.borrow()[p..p + data.len() / PAGE].iter().all(|&c| !c), "подстановка поверх живой памяти");
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), h, data.len()) };
+        self.committed.borrow_mut()[p..p + data.len() / PAGE].fill(true);
+        self.ro.borrow_mut()[p..p + data.len() / PAGE].fill(false);
+        Some(true)
     }
 }
 
@@ -117,7 +141,7 @@ fn setup_pf(mib: usize, ghost: bool, prefetch: usize) -> (Mem, Sim, Core) {
         }
     }
     let base = mem.as_mut_ptr() as usize;
-    let sim = Sim { base, gpa0: 0x1_0000_0000, mapped: RefCell::new(vec![true; pages]), committed: RefCell::new(vec![true; pages]), ro: RefCell::new(vec![false; pages]), fail_commits: std::cell::Cell::new(0) };
+    let sim = Sim { base, gpa0: 0x1_0000_0000, mapped: RefCell::new(vec![true; pages]), committed: RefCell::new(vec![true; pages]), ro: RefCell::new(vec![false; pages]), fail_commits: std::cell::Cell::new(0), atomic: std::cell::Cell::new(false), freezes: std::cell::Cell::new(0) };
     let cfg = Cfg { cluster_pages: 16, idle_ms: 100, min_range_bytes: 1 << 20, keep_ghost: ghost, prefetch_depth: prefetch, coaccess_ms: 50 };
     let mut core = Core::new(cfg, CasStore::new(Box::new(Lz4), Config::default()));
     assert!(core.add_range(sim.gpa0, base as *mut u8, (pages * PAGE) as u64, true));
@@ -126,7 +150,12 @@ fn setup_pf(mib: usize, ghost: bool, prefetch: usize) -> (Mem, Sim, Core) {
 
 /// Гость и VMM пишут в память, пейджер параллельно пробует и вытесняет; в конце память == тень.
 fn run(ghost: bool) -> Stats {
+    run_with(ghost, false)
+}
+
+fn run_with(ghost: bool, atomic: bool) -> Stats {
     let (mem, sim, mut core) = setup(16, ghost);
+    sim.atomic.set(atomic);
     let pages = mem.len() / 512;
     let mut shadow: Vec<u64> = mem.to_vec();
     let base = sim.base;
@@ -184,7 +213,66 @@ fn run(ghost: bool) -> Stats {
     let bad = (0..pages).filter(|&p| mem[p * 512..(p + 1) * 512] != shadow[p * 512..(p + 1) * 512]).count();
     assert_eq!(bad, 0, "pages differ after del_range");
     assert_eq!(core.cas.stats().live_entries, 0, "все записи хранилища освобождены");
+    if atomic {
+        assert_eq!(sim.freezes.get(), 0, "восстановление подстановкой не останавливает потоки");
+        assert!(st.atomic_restores > 0);
+    }
     st
+}
+
+/// RAM на placeholder'ах: тот же стенд без потерь, ни одной остановки потоков.
+#[test]
+fn placeholder_restores_are_lossless_without_freezing_threads() {
+    run_with(false, true);
+}
+
+/// Подстановка не удалась на середине пачки: уже подставленные снова отданы, пачка остаётся Evicted, без потерь.
+#[test]
+fn placeholder_restore_failure_is_all_or_nothing() {
+    let (mem, sim, mut core) = setup(2, false);
+    sim.atomic.set(true);
+    let shadow: Vec<u64> = mem.to_vec();
+    let (mut probe, mut idle) = (Vec::new(), Vec::new());
+    core.candidates(0, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 0, &sim);
+    }
+    probe.clear();
+    core.candidates(500, 0, 100_000, &mut probe, &mut idle);
+    let ev: Vec<(usize, usize)> = idle.iter().copied().filter(|&(ri, cl)| core.evict(ri, cl, 500, &sim)).collect();
+    assert!(ev.len() >= 4);
+    for &(ri, cl) in &ev[..4] {
+        core.ranges[ri].backoff[cl] = 2000; // тёплые — пойдут в wake_restore пачкой
+    }
+    sim.fail_commits.set(0);
+    // вторая подстановка пачки откажет
+    struct FailSecond<'a>(&'a Sim, std::cell::Cell<u32>);
+    impl Ops for FailSecond<'_> {
+        fn map(&self, g: u64, h: *mut u8, l: usize, w: bool) -> bool { self.0.map(g, h, l, w) }
+        fn unmap(&self, g: u64, l: usize) -> bool { self.0.unmap(g, l) }
+        fn commit(&self, h: *mut u8, l: usize) -> bool { self.0.commit(h, l) }
+        fn decommit(&self, h: *mut u8, l: usize) { self.0.decommit(h, l) }
+        fn protect_ro(&self, h: *mut u8, l: usize) { self.0.protect_ro(h, l) }
+        fn protect_rw(&self, h: *mut u8, l: usize) { self.0.protect_rw(h, l) }
+        fn freeze(&self) { self.0.freeze() }
+        fn can_atomic_fill(&self, h: *mut u8, l: usize) -> bool { self.0.can_atomic_fill(h, l) }
+        fn atomic_fill(&self, h: *mut u8, d: &[u8]) -> Option<bool> {
+            self.1.set(self.1.get() + 1);
+            if self.1.get() == 2 { Some(false) } else { self.0.atomic_fill(h, d) }
+        }
+    }
+    let f = FailSecond(&sim, std::cell::Cell::new(0));
+    let batch = core.wake_set(4);
+    assert_eq!(batch.len(), 4);
+    assert!(core.wake_restore(&batch, 600, &f).is_err());
+    assert!(batch.iter().all(|&(ri, cl)| core.ranges[ri].st[cl] == Cl::Evicted));
+    assert!(batch.iter().all(|&(_, cl)| !sim.committed.borrow()[cl * 16]), "подставленная часть пачки снова отдана");
+    assert_eq!(core.wake_restore(&batch, 700, &sim).unwrap(), 4);
+    assert_eq!(sim.freezes.get(), 0);
+    let pages = mem.len() / 512;
+    core.del_range(sim.gpa0, (pages * PAGE) as u64, &sim).unwrap();
+    let bad = (0..pages).filter(|&p| mem[p * 512..(p + 1) * 512] != shadow[p * 512..(p + 1) * 512]).count();
+    assert_eq!(bad, 0);
 }
 
 #[test]

@@ -41,6 +41,11 @@ extern "system" {
     fn SetUnhandledExceptionFilter(f: usize) -> usize;
     fn GetModuleHandleExW(flags: u32, addr: *const u16, out: *mut usize) -> i32;
     fn GetModuleFileNameW(m: usize, buf: *mut u16, n: u32) -> u32;
+    fn GetModuleHandleW(name: *const u16) -> usize;
+    fn GetProcAddress(m: usize, name: *const u8) -> usize;
+    fn CreateFileMappingW(file: isize, attrs: *mut u8, prot: u32, hi: u32, lo: u32, name: *const u16) -> isize;
+    fn MapViewOfFile(h: isize, access: u32, hi: u32, lo: u32, n: usize) -> *mut u8;
+    fn UnmapViewOfFile(a: *mut u8) -> i32;
 }
 
 #[link(name = "ntdll")]
@@ -244,10 +249,33 @@ impl Ops for WinOps {
         }
     }
     fn commit(&self, hva: *mut u8, len: usize) -> bool {
+        if ph_owns(hva as usize) {
+            // RAM на placeholder'ах: «коммит» — новая пустая секция на месте каждого placeholder'а (нули, как у
+            // VirtualAlloc). Обычный путь восстановления сюда не идёт — он подставляет уже заполненную секцию.
+            return (0..len / PH_GRAN).all(|k| ph_new_view(unsafe { hva.add(k * PH_GRAN) }, None));
+        }
         unsafe { !VirtualAlloc(hva, len, MEM_COMMIT, PAGE_READWRITE).is_null() }
     }
     fn decommit(&self, hva: *mut u8, len: usize) {
+        if ph_owns(hva as usize) {
+            // снять секцию, оставить placeholder: последняя ссылка на секцию — память возвращается ОС
+            if let Some(api) = ph_api() {
+                for k in 0..len / PH_GRAN {
+                    unsafe { (api.uv2)(GetCurrentProcess(), hva.add(k * PH_GRAN), MEM_PRESERVE_PLACEHOLDER) };
+                }
+            }
+            return;
+        }
         unsafe { VirtualFree(hva, len, MEM_DECOMMIT) };
+    }
+    fn can_atomic_fill(&self, hva: *mut u8, len: usize) -> bool {
+        len == PH_GRAN && ph_owns(hva as usize)
+    }
+    fn atomic_fill(&self, hva: *mut u8, data: &[u8]) -> Option<bool> {
+        if data.len() != PH_GRAN || !ph_owns(hva as usize) {
+            return None;
+        }
+        Some(ph_new_view(hva, Some(data)))
     }
     fn protect_ro(&self, hva: *mut u8, len: usize) {
         let mut o = 0;
@@ -361,7 +389,7 @@ fn init(hv: Hv) -> i32 {
         let c = pg.core.lock().unwrap();
         (c.cfg, c.cas.codec_name())
     };
-    pg.logln(&format!("EM_PAGER start cfg={cfg:?} codec={codec}"));
+    pg.logln(&format!("EM_PAGER start cfg={cfg:?} codec={codec} placeholder_ram_mib={} placeholder_api={}", PH_BYTES.load(Ordering::Relaxed) >> 20, ph_api().is_some()));
     std::thread::Builder::new().name("em-pager-compactor".into()).spawn(compactor).ok();
     std::thread::Builder::new().name("em-pager-presence".into()).spawn(presence).ok();
     0
@@ -635,15 +663,170 @@ fn line(p: &Pager) -> String {
     let qw = |f: f64| crate::quantile(&wt, f);
     let mib = |b: u64| b as f64 / 1048576.0;
     format!(
-        "t_s={} guest_mib={} resident_cl={} probing_cl={} evicted_cl={} evicted_mib={:.1} store_mib={:.1} payload_mib={:.1} tables_mib={:.1} saved_mib={:.1} zero_pages={} dedup={} delta={} temporal={} full={} incompressible={} ghost_pages={} probes={} probe_hits={} evictions={} rollbacks={} exit_restores={} host_restores={} io_restores={} prefetched={} prefetch_used={} pf_checks={} pf_check_hits={} pf_active={} pf_vcpu_acc_pct={} restore_p50_us={} restore_p99_us={} lock_wait_p50_us={} lock_wait_p99_us={} crc_failures={} segments_released={} proc_private_mib={:.1} proc_ws_mib={:.1} hold_p99/max_us={} focus={} wakes={} wake_restored={} probes_cancelled={}",
+        "t_s={} guest_mib={} resident_cl={} probing_cl={} evicted_cl={} evicted_mib={:.1} store_mib={:.1} payload_mib={:.1} tables_mib={:.1} saved_mib={:.1} zero_pages={} dedup={} delta={} temporal={} full={} incompressible={} ghost_pages={} probes={} probe_hits={} evictions={} rollbacks={} exit_restores={} host_restores={} io_restores={} prefetched={} prefetch_used={} pf_checks={} pf_check_hits={} pf_active={} pf_vcpu_acc_pct={} restore_p50_us={} restore_p99_us={} lock_wait_p50_us={} lock_wait_p99_us={} crc_failures={} segments_released={} proc_private_mib={:.1} proc_ws_mib={:.1} hold_p99/max_us={} focus={} wakes={} wake_restored={} probes_cancelled={} placeholder_mib={} atomic_restores={}",
         (now_ms() - p.start_ms) / 1000,
         s.guest_bytes >> 20, s.resident_cl, s.probing_cl, s.evicted_cl,
         mib(evicted_b), mib(store_b), mib(cs.payload_bytes), mib(meta_b),
         (evicted_b as f64 - store_b as f64 - meta_b as f64) / 1048576.0,
         s.zero_pages_evicted, cs.put_dedup, cs.put_delta, cs.put_temporal, cs.put_full, cs.put_incompressible, s.ghost_pages,
         s.probes, s.probe_hits, s.evictions, s.evict_rollbacks, s.exit_restores, s.host_restores, s.io_restores, s.prefetched, s.prefetch_used, s.pf_checks, s.pf_check_hits, s.pf_active, s.pf_vcpu_acc_pct, q(0.5), q(0.99), qw(0.5), qw(0.99),
-        cs.crc_failures, cs.segments_released, pv, ws, hold_s.join(","), s.focus as u8, s.wakes, s.wake_restored, s.probes_cancelled
+        cs.crc_failures, cs.segments_released, pv, ws, hold_s.join(","), s.focus as u8, s.wakes, s.wake_restored, s.probes_cancelled, PH_BYTES.load(Ordering::Relaxed) >> 20, s.atomic_restores
     ) + &format!(" map_fails={} unmap_fails={}", MAP_FAILS.load(Ordering::Relaxed), UNMAP_FAILS.load(Ordering::Relaxed))
+}
+
+// ------------------------------ RAM гостя на placeholder'ах ------------------------------
+//
+// Прежнее восстановление: VirtualAlloc(MEM_COMMIT) делает страницу доступной (нулевой) сразу, ещё до заполнения,
+// поэтому на время «коммит + копирование» останавливались все потоки VMM — это 0,5 мс в среднем и до десятков мс,
+// когда поток не останавливается сразу (p99 26 мс, удержание до 76 мс в прогонах на ПК).
+// Теперь RAM гостя (большое VirtualAlloc QEMU, перехваченное прокси) — это placeholder'ы по 64 КиБ, в каждом
+// отображение своей секции. Вытеснение: секция снимается (UnmapViewOfFile2 + MEM_PRESERVE_PLACEHOLDER), память
+// возвращается ОС, адрес недоступен. Восстановление: новая секция заполняется через временное отображение в
+// другом месте и подставляется на место placeholder'а одной операцией (MapViewOfFile3 + MEM_REPLACE_PLACEHOLDER).
+// Адрес переходит из «недоступен» сразу в «доступен с данными» — останавливать потоки не нужно.
+// API — Windows 10 1803+ (kernelbase); без них, при EM_PAGER_PLACEHOLDER=0 или кластере не 64 КиБ — прежний путь.
+
+const MEM_RESERVE: u32 = 0x2000;
+const MEM_RELEASE: u32 = 0x8000;
+const MEM_RESERVE_PLACEHOLDER: u32 = 0x0004_0000;
+const MEM_REPLACE_PLACEHOLDER: u32 = 0x0000_4000;
+const MEM_PRESERVE_PLACEHOLDER: u32 = 0x0000_0002;
+const PAGE_NOACCESS: u32 = 0x01;
+const FILE_MAP_WRITE: u32 = 0x0002;
+pub const PH_GRAN: usize = 64 << 10;
+
+type VirtualAlloc2Fn = unsafe extern "system" fn(isize, *mut u8, usize, u32, u32, *mut u8, u32) -> *mut u8;
+type MapViewOfFile3Fn = unsafe extern "system" fn(isize, isize, *mut u8, u64, usize, u32, u32, *mut u8, u32) -> *mut u8;
+type UnmapViewOfFile2Fn = unsafe extern "system" fn(isize, *mut u8, u32) -> i32;
+
+struct PhApi {
+    va2: VirtualAlloc2Fn,
+    mv3: MapViewOfFile3Fn,
+    uv2: UnmapViewOfFile2Fn,
+}
+
+static PH_API: OnceLock<Option<PhApi>> = OnceLock::new();
+static PH_REGIONS: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+// фильтр без замка для частых вызовов: [lo, hi) всех регионов
+static PH_LO: AtomicUsize = AtomicUsize::new(usize::MAX);
+static PH_HI: AtomicUsize = AtomicUsize::new(0);
+static PH_BYTES: AtomicU64 = AtomicU64::new(0);
+
+fn ph_api() -> Option<&'static PhApi> {
+    PH_API.get_or_init(|| unsafe {
+        let name: Vec<u16> = "kernelbase.dll".encode_utf16().chain([0]).collect();
+        let m = GetModuleHandleW(name.as_ptr());
+        if m == 0 {
+            return None;
+        }
+        let f = |n: &str| GetProcAddress(m, format!("{n}\0").as_ptr());
+        let (a, b, c) = (f("VirtualAlloc2"), f("MapViewOfFile3"), f("UnmapViewOfFile2"));
+        if a == 0 || b == 0 || c == 0 {
+            return None;
+        }
+        Some(PhApi { va2: std::mem::transmute::<usize, VirtualAlloc2Fn>(a), mv3: std::mem::transmute::<usize, MapViewOfFile3Fn>(b), uv2: std::mem::transmute::<usize, UnmapViewOfFile2Fn>(c) })
+    }).as_ref()
+}
+
+fn ph_owns(a: usize) -> bool {
+    if a < PH_LO.load(Ordering::Acquire) || a >= PH_HI.load(Ordering::Acquire) {
+        return false;
+    }
+    PH_REGIONS.lock().unwrap().iter().any(|&(b, n)| a >= b && a < b + n)
+}
+
+/// Новая секция 64 КиБ (заполненная data, иначе нули) на месте placeholder'а addr.
+fn ph_new_view(addr: *mut u8, data: Option<&[u8]>) -> bool {
+    let Some(api) = ph_api() else { return false };
+    unsafe {
+        let sec = CreateFileMappingW(-1, std::ptr::null_mut(), PAGE_READWRITE, 0, PH_GRAN as u32, std::ptr::null());
+        if sec == 0 {
+            return false;
+        }
+        if let Some(d) = data {
+            let tmp = MapViewOfFile(sec, FILE_MAP_WRITE, 0, 0, PH_GRAN);
+            if tmp.is_null() {
+                CloseHandle(sec);
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(d.as_ptr(), tmp, PH_GRAN);
+            UnmapViewOfFile(tmp);
+        }
+        let v = (api.mv3)(sec, GetCurrentProcess(), addr, 0, PH_GRAN, MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, std::ptr::null_mut(), 0);
+        CloseHandle(sec); // отображение держит секцию; снимут его — секция и её память уйдут
+        !v.is_null()
+    }
+}
+
+fn ph_release_piece(api: &PhApi, a: *mut u8) {
+    unsafe {
+        if (api.uv2)(GetCurrentProcess(), a, 0) == 0 {
+            VirtualFree(a, 0, MEM_RELEASE); // это был пустой placeholder
+        }
+    }
+}
+
+/// Для прокси: замена большого VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE) VMM — RAM гостя.
+/// null — не берёмся (прокси вызовет настоящий VirtualAlloc).
+pub extern "C" fn em_pager_ph_alloc(size: usize) -> *mut u8 {
+    let null = std::ptr::null_mut();
+    if env_u64("EM_PAGER_PLACEHOLDER", 1) == 0 || env_u64("EM_PAGER_CLUSTER", 16) * 4096 != PH_GRAN as u64 || size % PH_GRAN != 0 || size < PH_GRAN {
+        return null;
+    }
+    let Some(api) = ph_api() else { return null };
+    let base = unsafe { (api.va2)(0, null, size, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, null, 0) };
+    if base.is_null() {
+        return null;
+    }
+    let n = size / PH_GRAN;
+    let mut ok = true;
+    // разрезать на placeholder'ы по 64 КиБ: каждый VirtualFree(MEM_RELEASE|MEM_PRESERVE_PLACEHOLDER) отрезает первый
+    for k in 0..n - 1 {
+        if unsafe { VirtualFree(base.add(k * PH_GRAN), PH_GRAN, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) } == 0 {
+            ok = false;
+            break;
+        }
+    }
+    let mut made = 0;
+    if ok {
+        while made < n && ph_new_view(unsafe { base.add(made * PH_GRAN) }, None) {
+            made += 1;
+        }
+        ok = made == n;
+    }
+    if !ok {
+        for k in 0..n {
+            ph_release_piece(api, unsafe { base.add(k * PH_GRAN) });
+        }
+        return null;
+    }
+    let mut r = PH_REGIONS.lock().unwrap();
+    r.push((base as usize, size));
+    PH_LO.fetch_min(base as usize, Ordering::AcqRel);
+    PH_HI.fetch_max(base as usize + size, Ordering::AcqRel);
+    PH_BYTES.fetch_add(size as u64, Ordering::Relaxed);
+    base
+}
+
+/// Для прокси: VirtualFree(base, 0, MEM_RELEASE) региона em_pager_ph_alloc. 1 — наш и освобождён.
+pub extern "C" fn em_pager_ph_free(base: *mut u8) -> i32 {
+    let size = {
+        let mut r = PH_REGIONS.lock().unwrap();
+        let Some(i) = r.iter().position(|&(b, _)| b == base as usize) else { return 0 };
+        r.remove(i).1
+    };
+    if let Some(api) = ph_api() {
+        for k in 0..size / PH_GRAN {
+            ph_release_piece(api, unsafe { base.add(k * PH_GRAN) });
+        }
+    }
+    PH_BYTES.fetch_sub(size as u64, Ordering::Relaxed);
+    1
+}
+
+/// Для прокси: адрес внутри RAM на placeholder'ах (WHvMapGpaRange тогда при отказе отображается по 64 КиБ).
+pub extern "C" fn em_pager_ph_owns(a: usize) -> i32 {
+    ph_owns(a) as i32
 }
 
 // ------------------------------ присутствие пользователя ------------------------------

@@ -54,6 +54,16 @@ pub trait Ops {
     /// восстановлением: ОС считает свежезакоммиченную страницу доступной (demand-zero) ещё до заполнения.
     fn freeze(&self) {}
     fn thaw(&self) {}
+    /// Атомарное восстановление: память кластера появляется по адресу сразу с данными (RAM на placeholder'ах:
+    /// заполненная секция подставляется на место одной операцией), поэтому останавливать потоки не нужно.
+    /// Some(true) — подставлено, Some(false) — ОС не дала память, None — для этого адреса не поддерживается.
+    fn atomic_fill(&self, _hva: *mut u8, _data: &[u8]) -> Option<bool> {
+        None
+    }
+    /// Поддерживается ли atomic_fill для этого кластера (не меняя его).
+    fn can_atomic_fill(&self, _hva: *mut u8, _len: usize) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +130,8 @@ pub struct Stats {
     pub focus: bool,
     /// Сколько раз пользователь возвращался к окну гостя (переход away -> focus).
     pub wakes: u64,
+    /// Восстановления без остановки потоков (RAM на placeholder'ах).
+    pub atomic_restores: u64,
     /// Тёплые кластеры, возвращённые заранее при возвращении пользователя (до обращения гостя).
     pub wake_restored: u64,
     /// Пробы, отменённые при переходе в focus (кластер снова отображён гостю без exit'а).
@@ -337,6 +349,28 @@ impl Core {
                 }
             }
         }
+        if cls.iter().all(|&(ri, cl)| ops.can_atomic_fill(self.cl_addr(ri, cl).1, cb)) {
+            // Без остановки потоков: до подстановки адрес недоступен (placeholder) — поток VMM, который туда
+            // обратится, встанет в VEH на замке пейджера и повторит обращение уже по восстановленной памяти.
+            let mut done = 0;
+            for (j, &(ri, cl)) in cls.iter().enumerate() {
+                if ops.atomic_fill(self.cl_addr(ri, cl).1, &buf[j * cb..(j + 1) * cb]) != Some(true) {
+                    break;
+                }
+                done += 1;
+            }
+            if done < cls.len() {
+                for &(pri, pcl) in &cls[..done] {
+                    ops.decommit(self.cl_addr(pri, pcl).1, cb); // всё или ничего, как в пути с остановкой
+                }
+                self.scratch = buf;
+                return Err(CasError::NoMemory);
+            }
+            self.scratch = buf;
+            self.st.atomic_restores += cls.len() as u64;
+            self.finish_restore(cls);
+            return Ok(());
+        }
         ops.freeze();
         let mut ok = true;
         for (j, &(ri, cl)) in cls.iter().enumerate() {
@@ -357,6 +391,13 @@ impl Core {
         if !ok {
             return Err(CasError::NoMemory);
         }
+        self.finish_restore(cls);
+        Ok(())
+    }
+
+    /// Учёт восстановленных кластеров: ссылки хранилища освобождаются (или остаются базой временно́й дельты).
+    fn finish_restore(&mut self, cls: &[(usize, usize)]) {
+        let n = self.cfg.cluster_pages;
         for &(ri, cl) in cls {
             for k in 0..n {
                 let pi = cl * n + k;
@@ -371,7 +412,6 @@ impl Core {
             }
             self.ranges[ri].st[cl] = Cl::Resident;
         }
-        Ok(())
     }
 
     fn ckey(ri: usize, cl: usize) -> u64 {

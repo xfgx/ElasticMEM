@@ -27,7 +27,10 @@ param(
   [switch]$ResetOverlay,
   # Присутствие (em-presence.exe): пока вы работаете с окном гостя, пейджер не трогает его память; через AwayS
   # секунд без ввода — освобождает; при возвращении заранее возвращает рабочий набор. -AwayS 0 — выключить.
-  [int]$AwayS = 20
+  [int]$AwayS = 20,
+  # RAM гостя на placeholder'ах: восстановление вытесненного без остановки потоков QEMU (Run-All включает,
+  # только если самопроверка с ней прошла)
+  [ValidateSet('on', 'off')][string]$Placeholder = 'on'
 )
 . (Join-Path $PSScriptRoot 'scripts\Common.ps1')
 # vCPU: браузер в госте рисует программно (у гостя нет GPU), 2 vCPU — заметные подлагивания. Без -Cpus: половина
@@ -110,10 +113,11 @@ if ($Mode -eq 'pager') {
   $env:EM_PAGER_TARGET_HITS = "$TargetHits"
   $env:EM_PAGER_START_DELAY_S = "$StartDelayS"
   $env:EM_PAGER_GHOST = if ($Ghost) { '1' } else { '0' }
+  $env:EM_PAGER_PLACEHOLDER = if ($Placeholder -eq 'on') { '1' } else { '0' }
 } else {
   Remove-Item Env:EM_PAGER -ErrorAction SilentlyContinue
 }
-"$(Get-Date -Format s) start engine=$Engine mode=$Mode mem=$MemoryMiB cpus=$Cpus fw=$Firmware codec=$Codec cluster=$Cluster ghost=$Ghost idle_ms=$IdleMs target_hits=$TargetHits headless=$Headless net=$Net disk=$Disk balloon=$Balloon" | Add-Content (Join-Path $Work 'runs.txt')
+"$(Get-Date -Format s) start engine=$Engine mode=$Mode placeholder=$Placeholder mem=$MemoryMiB cpus=$Cpus fw=$Firmware codec=$Codec cluster=$Cluster ghost=$Ghost idle_ms=$IdleMs target_hits=$TargetHits headless=$Headless net=$Net disk=$Disk balloon=$Balloon" | Add-Content (Join-Path $Work 'runs.txt')
 $sp = @{ FilePath = $Qemu; ArgumentList = $qa; WorkingDirectory = $Work; PassThru = $true;
   RedirectStandardOutput = (Join-Path $Work 'qemu-out.txt'); RedirectStandardError = (Join-Path $Work 'qemu-err.txt') }
 $p = Start-Process @sp

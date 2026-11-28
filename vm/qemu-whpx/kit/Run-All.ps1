@@ -192,17 +192,32 @@ if ($a -notmatch '^[nNнН]') {
 
 # ---------- самопроверка пейджера на настоящем гипервизоре (без Windows-гостя) ----------
 $st = Join-Path $PSScriptRoot 'whp-selftest.exe'
-if ($Mode -eq 'pager' -and (Test-Path $st)) {
-  Say 'Самопроверка пейджера на этом гипервизоре: маленькая ВМ на 60 с, без Windows-гостя.'
-  $env:EM_PAGER = '1'; $env:EM_PAGER_START_DELAY_S = '0'; $env:EM_PAGER_IDLE_MS = '300'; $env:EM_PAGER_LOG = (Join-Path $rep 'selftest-pager.log')
+# RAM на placeholder'ах (восстановление без остановки потоков) — только если самопроверка с ней прошла на этом ПК
+$placeholder = 'on'
+function Invoke-SelfTest([string]$ph, [string]$logName) {
+  $env:EM_PAGER = '1'; $env:EM_PAGER_START_DELAY_S = '0'; $env:EM_PAGER_IDLE_MS = '300'; $env:EM_PAGER_LOG = (Join-Path $rep $logName)
+  $env:EM_PAGER_PLACEHOLDER = $(if ($ph -eq 'on') { '1' } else { '0' })
   Push-Location $PSScriptRoot
   $out = & $st 512 60 2 2>&1
   Pop-Location
-  Remove-Item Env:EM_PAGER, Env:EM_PAGER_START_DELAY_S, Env:EM_PAGER_IDLE_MS, Env:EM_PAGER_LOG -ErrorAction SilentlyContinue
+  Remove-Item Env:EM_PAGER, Env:EM_PAGER_START_DELAY_S, Env:EM_PAGER_IDLE_MS, Env:EM_PAGER_LOG, Env:EM_PAGER_PLACEHOLDER -ErrorAction SilentlyContinue
   $out | ForEach-Object { Say "$_" }
-  $v = "$out"
-  if ($v -match 'verdict=FAIL') { Finish 'самопроверка пейджера на гипервизоре НЕ прошла — гостя с пейджером не запускаю (отчёт с журналом самопроверки)' }
-  elseif ($v -match 'verdict=PASS') { Say 'Самопроверка пройдена.' }
+  $pl = Get-Content (Join-Path $rep $logName) -Raw -ErrorAction SilentlyContinue
+  $atomic = @(([regex]'atomic_restores=(\d+)').Matches("$pl") | ForEach-Object { [int64]$_.Groups[1].Value } | Sort-Object -Descending)[0]
+  [pscustomobject]@{ v = "$out"; ph = ("$pl" -match 'placeholder_ram base='); atomic = [int64]$atomic }
+}
+if ($Mode -eq 'pager' -and (Test-Path $st)) {
+  Say 'Самопроверка пейджера на этом гипервизоре: маленькая ВМ на 60 с, без Windows-гостя (RAM на placeholder''ах).'
+  $t = Invoke-SelfTest 'on' 'selftest-pager.log'
+  if ($t.ph) { Say "RAM на placeholder'ах: да, восстановлений без остановки потоков: $($t.atomic)" } else { Say "RAM на placeholder'ах недоступна на этом ПК (см. selftest-pager.log) — восстановление с остановкой потоков, как раньше" }
+  if ($t.v -match 'verdict=FAIL' -and $t.ph) {
+    Say 'Самопроверка с RAM на placeholder''ах не прошла — повторяю без них.'
+    $placeholder = 'off'
+    $t = Invoke-SelfTest 'off' 'selftest-pager-noph.log'
+  }
+  if (-not $t.ph) { $placeholder = 'off' }
+  if ($t.v -match 'verdict=FAIL') { Finish 'самопроверка пейджера на гипервизоре НЕ прошла — гостя с пейджером не запускаю (отчёт с журналом самопроверки)' }
+  elseif ($t.v -match 'verdict=PASS') { Say 'Самопроверка пройдена.' }
   else { Say 'Самопроверка не выполнилась (см. строку выше) — продолжаю.' }
 }
 
@@ -247,7 +262,7 @@ function Start-GuestOnce {
   $script:started = $false
   for ($try = 1; $try -le 2 -and -not $script:started; $try++) {
     try {
-      & (Join-Path $PSScriptRoot 'Start-Guest.ps1') -Vhdx $Vhdx -ResetOverlay -Mode $Mode -Firmware $fw -MemoryMiB $MemoryMiB -Irqchip $script:irq -Headless:($View -eq 'app') -Net $net -Disk $script:disk -Balloon:$useBalloon 2>&1 | ForEach-Object { Say "$_" }
+      & (Join-Path $PSScriptRoot 'Start-Guest.ps1') -Vhdx $Vhdx -ResetOverlay -Mode $Mode -Firmware $fw -MemoryMiB $MemoryMiB -Irqchip $script:irq -Headless:($View -eq 'app') -Net $net -Disk $script:disk -Balloon:$useBalloon -Placeholder $placeholder 2>&1 | ForEach-Object { Say "$_" }
       $script:started = [bool](Get-GuestProcess)
     } catch { Say "Start-Guest: $($_.Exception.Message)" }
     if (-not $script:started) {
