@@ -1,25 +1,25 @@
 --- method=discard mib=512
-SNAP written via app view         ws_mib=1027 private_mib=2 sys_avail_mib=13226 sys_commit_mib=2911
-SNAP after release                ws_mib=3 private_mib=2 sys_avail_mib=13723 sys_commit_mib=2911
-RELEASE method=discard rc=0 ws_freed_mib=1024 sys_avail_gain_mib=497 sys_commit_delta_mib=0
-SNAP refilled via filler view     ws_mib=1027 private_mib=2 sys_avail_mib=13227 sys_commit_mib=2911
-COHERENT method=discard alias_mismatch=0 after_refill_mismatch=0 refill_cost_avail_mib=496
+SNAP written via app view         ws_mib=1027 private_mib=2 sys_avail_mib=13306 sys_commit_mib=2890
+SNAP after release                ws_mib=3 private_mib=2 sys_avail_mib=13803 sys_commit_mib=2894
+RELEASE method=discard rc=0 ws_freed_mib=1024 sys_avail_gain_mib=497 sys_commit_delta_mib=4
+SNAP refilled via filler view     ws_mib=1027 private_mib=2 sys_avail_mib=13303 sys_commit_mib=2895
+COHERENT method=discard alias_mismatch=0 after_refill_mismatch=0 refill_cost_avail_mib=500
 --- method=mem_reset mib=512
-SNAP written via app view         ws_mib=1028 private_mib=2 sys_avail_mib=13227 sys_commit_mib=2911
-SNAP after release                ws_mib=4 private_mib=2 sys_avail_mib=13740 sys_commit_mib=2911
-RELEASE method=mem_reset rc=0 ws_freed_mib=1024 sys_avail_gain_mib=513 sys_commit_delta_mib=0
-SNAP refilled via filler view     ws_mib=1028 private_mib=2 sys_avail_mib=13228 sys_commit_mib=2911
+SNAP written via app view         ws_mib=1027 private_mib=2 sys_avail_mib=13301 sys_commit_mib=2894
+SNAP after release                ws_mib=3 private_mib=2 sys_avail_mib=13813 sys_commit_mib=2895
+RELEASE method=mem_reset rc=0 ws_freed_mib=1024 sys_avail_gain_mib=512 sys_commit_delta_mib=1
+SNAP refilled via filler view     ws_mib=1027 private_mib=2 sys_avail_mib=13301 sys_commit_mib=2895
 COHERENT method=mem_reset alias_mismatch=0 after_refill_mismatch=0 refill_cost_avail_mib=512
 --- method=offer mib=512
-SNAP written via app view         ws_mib=1028 private_mib=2 sys_avail_mib=13228 sys_commit_mib=2911
-SNAP after release                ws_mib=4 private_mib=2 sys_avail_mib=13740 sys_commit_mib=2911
-RELEASE method=offer rc=0 ws_freed_mib=1024 sys_avail_gain_mib=512 sys_commit_delta_mib=0
-SNAP refilled via filler view     ws_mib=1028 private_mib=2 sys_avail_mib=13228 sys_commit_mib=2911
+SNAP written via app view         ws_mib=1027 private_mib=2 sys_avail_mib=13302 sys_commit_mib=2895
+SNAP after release                ws_mib=4 private_mib=2 sys_avail_mib=13814 sys_commit_mib=2895
+RELEASE method=offer rc=0 ws_freed_mib=1023 sys_avail_gain_mib=512 sys_commit_delta_mib=0
+SNAP refilled via filler view     ws_mib=1028 private_mib=2 sys_avail_mib=13302 sys_commit_mib=2895
 COHERENT method=offer alias_mismatch=0 after_refill_mismatch=0 refill_cost_avail_mib=512
 --- method=unlock_only mib=512
-SNAP written via app view         ws_mib=1028 private_mib=2 sys_avail_mib=13228 sys_commit_mib=2912
-SNAP after release                ws_mib=4 private_mib=2 sys_avail_mib=13229 sys_commit_mib=2912
-RELEASE method=unlock_only rc=0 ws_freed_mib=1024 sys_avail_gain_mib=1 sys_commit_delta_mib=0
-SNAP refilled via filler view     ws_mib=1028 private_mib=2 sys_avail_mib=13229 sys_commit_mib=2912
-COHERENT method=unlock_only alias_mismatch=0 after_refill_mismatch=0 refill_cost_avail_mib=0
+SNAP written via app view         ws_mib=1028 private_mib=2 sys_avail_mib=13303 sys_commit_mib=2895
+SNAP after release                ws_mib=4 private_mib=2 sys_avail_mib=13303 sys_commit_mib=2895
+RELEASE method=unlock_only rc=0 ws_freed_mib=1024 sys_avail_gain_mib=0 sys_commit_delta_mib=0
+SNAP refilled via filler view     ws_mib=1028 private_mib=2 sys_avail_mib=13302 sys_commit_mib=2895
+COHERENT method=unlock_only alias_mismatch=0 after_refill_mismatch=0 refill_cost_avail_mib=1
 VIEWS coherent=PASS
