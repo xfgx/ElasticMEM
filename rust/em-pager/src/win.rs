@@ -25,6 +25,8 @@ extern "system" {
     fn VirtualFree(a: *mut u8, s: usize, t: u32) -> i32;
     fn VirtualProtect(a: *mut u8, s: usize, p: u32, old: *mut u32) -> i32;
     fn GetTickCount64() -> u64;
+    fn CreateEventW(attrs: *mut u8, manual: i32, initial: i32, name: *const u16) -> isize;
+    fn WaitForSingleObject(h: isize, ms: u32) -> u32;
     fn QueryPerformanceCounter(c: *mut i64) -> i32;
     fn QueryPerformanceFrequency(f: *mut i64) -> i32;
     fn AddVectoredExceptionHandler(first: u32, h: usize) -> *mut core::ffi::c_void;
@@ -361,6 +363,7 @@ fn init(hv: Hv) -> i32 {
     };
     pg.logln(&format!("EM_PAGER start cfg={cfg:?} codec={codec}"));
     std::thread::Builder::new().name("em-pager-compactor".into()).spawn(compactor).ok();
+    std::thread::Builder::new().name("em-pager-presence".into()).spawn(presence).ok();
     0
 }
 
@@ -632,15 +635,73 @@ fn line(p: &Pager) -> String {
     let qw = |f: f64| crate::quantile(&wt, f);
     let mib = |b: u64| b as f64 / 1048576.0;
     format!(
-        "t_s={} guest_mib={} resident_cl={} probing_cl={} evicted_cl={} evicted_mib={:.1} store_mib={:.1} payload_mib={:.1} tables_mib={:.1} saved_mib={:.1} zero_pages={} dedup={} delta={} temporal={} full={} incompressible={} ghost_pages={} probes={} probe_hits={} evictions={} rollbacks={} exit_restores={} host_restores={} io_restores={} prefetched={} prefetch_used={} pf_checks={} pf_check_hits={} pf_active={} pf_vcpu_acc_pct={} restore_p50_us={} restore_p99_us={} lock_wait_p50_us={} lock_wait_p99_us={} crc_failures={} segments_released={} proc_private_mib={:.1} proc_ws_mib={:.1} hold_p99/max_us={}",
+        "t_s={} guest_mib={} resident_cl={} probing_cl={} evicted_cl={} evicted_mib={:.1} store_mib={:.1} payload_mib={:.1} tables_mib={:.1} saved_mib={:.1} zero_pages={} dedup={} delta={} temporal={} full={} incompressible={} ghost_pages={} probes={} probe_hits={} evictions={} rollbacks={} exit_restores={} host_restores={} io_restores={} prefetched={} prefetch_used={} pf_checks={} pf_check_hits={} pf_active={} pf_vcpu_acc_pct={} restore_p50_us={} restore_p99_us={} lock_wait_p50_us={} lock_wait_p99_us={} crc_failures={} segments_released={} proc_private_mib={:.1} proc_ws_mib={:.1} hold_p99/max_us={} focus={} wakes={} wake_restored={} probes_cancelled={}",
         (now_ms() - p.start_ms) / 1000,
         s.guest_bytes >> 20, s.resident_cl, s.probing_cl, s.evicted_cl,
         mib(evicted_b), mib(store_b), mib(cs.payload_bytes), mib(meta_b),
         (evicted_b as f64 - store_b as f64 - meta_b as f64) / 1048576.0,
         s.zero_pages_evicted, cs.put_dedup, cs.put_delta, cs.put_temporal, cs.put_full, cs.put_incompressible, s.ghost_pages,
         s.probes, s.probe_hits, s.evictions, s.evict_rollbacks, s.exit_restores, s.host_restores, s.io_restores, s.prefetched, s.prefetch_used, s.pf_checks, s.pf_check_hits, s.pf_active, s.pf_vcpu_acc_pct, q(0.5), q(0.99), qw(0.5), qw(0.99),
-        cs.crc_failures, cs.segments_released, pv, ws, hold_s.join(",")
+        cs.crc_failures, cs.segments_released, pv, ws, hold_s.join(","), s.focus as u8, s.wakes, s.wake_restored, s.probes_cancelled
     ) + &format!(" map_fails={} unmap_fails={}", MAP_FAILS.load(Ordering::Relaxed), UNMAP_FAILS.load(Ordering::Relaxed))
+}
+
+// ------------------------------ присутствие пользователя ------------------------------
+//
+// em-presence.exe (хост) следит, работает ли человек с окном гостя (mstsc на переднем плане или под курсором,
+// ввод не старше EM_PRESENCE_AWAY_S), и держит два события в сеансе пользователя:
+//   Local\ElasticMemFocus — ручной сброс: взведено, пока пользователь с гостем;
+//   Local\ElasticMemWake  — импульс на каждое возвращение (раньше, чем ввод дойдёт до гостя по RDP).
+// Без em-presence события никто не взводит: пейджер работает как раньше (всегда away).
+
+fn open_event(name: &str, manual: bool) -> isize {
+    let w: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    unsafe { CreateEventW(std::ptr::null_mut(), manual as i32, 0, w.as_ptr()) }
+}
+
+fn presence() {
+    let p = PAGER.get().unwrap();
+    if env_u64("EM_PAGER_PRESENCE", 1) == 0 {
+        return;
+    }
+    let (focus, wake) = (open_event("Local\\ElasticMemFocus", true), open_event("Local\\ElasticMemWake", false));
+    if focus == 0 || wake == 0 {
+        p.logln("EM_PAGER presence off: events not created");
+        return;
+    }
+    p.logln("EM_PAGER presence ready (Local\\ElasticMemFocus, Local\\ElasticMemWake)");
+    let mut was = false;
+    while !p.stop.load(Ordering::Relaxed) {
+        let woke = unsafe { WaitForSingleObject(wake, 250) } == 0;
+        let on = unsafe { WaitForSingleObject(focus, 0) } == 0;
+        if on == was && !woke {
+            continue;
+        }
+        let cancelled = p.with_core(3, |c| c.set_focus(on, &p.ops));
+        let (mut restored, mut planned, mut ms) = (0usize, 0usize, 0u64);
+        if on {
+            // весь тёплый рабочий набор — пачками по 32 кластера (2 МиБ): между пачками exit'ы vCPU берут замок
+            let t0 = now_ms();
+            let set = p.with_core(4, |c| c.wake_set(usize::MAX));
+            planned = set.len();
+            for ch in set.chunks(32) {
+                match p.with_core(2, |c| c.wake_restore(ch, now_ms(), &p.ops)) {
+                    Ok(n) => restored += n,
+                    Err(em_cas::CasError::NoMemory) => {
+                        p.logln("EM_PAGER presence wake stopped: OS out of commit memory");
+                        break;
+                    }
+                    Err(e) => p.fail_closed(&format!("wake restore: {e:?}")),
+                }
+                if p.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+            ms = now_ms() - t0;
+        }
+        p.logln(&format!("EM_PAGER presence focus={} wake_pulse={woke} probes_cancelled={cancelled} wake_planned={planned} wake_restored={restored} wake_ms={ms}", on as u8));
+        was = on;
+    }
 }
 
 fn compactor() {

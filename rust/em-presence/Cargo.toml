@@ -1,0 +1,7 @@
+[package]
+name = "em-presence"
+version = "0.1.0"
+edition = "2021"
+description = "User presence at the guest window (mstsc) -> Local\\ElasticMemFocus / Local\\ElasticMemWake events for em-pager."
+
+[dependencies]

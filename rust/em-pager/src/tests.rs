@@ -403,3 +403,96 @@ fn restore_without_os_memory_is_retryable_and_lossless() {
     let n = core.cfg.cluster_pages;
     assert_eq!(&mem[cl * n * 512..(cl + 1) * n * 512], &snapshot[cl * n * 512..(cl + 1) * n * 512], "байты без потерь");
 }
+
+
+/// Присутствие: в focus пейджер не пробует; при возвращении пользователя тёплый рабочий набор возвращается
+/// заранее (без exit'ов гостя), холодное остаётся вытесненным; байты целы.
+#[test]
+fn focus_stops_probing_and_wake_restores_warm_set_only() {
+    let (mem, sim, mut core) = setup(4, false);
+    let shadow: Vec<u64> = mem.to_vec();
+    let pages = mem.len() / 512;
+    let (mut probe, mut idle) = (Vec::new(), Vec::new());
+    // t=0: пробуем всё; гость трогает кластеры 0..8 — они тёплые (backoff > 0)
+    core.candidates(0, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 0, &sim);
+    }
+    let ri = probe[0].0;
+    for cl in 0..8 {
+        assert!(core.on_exit(ri, cl, 10, 0, &sim).unwrap());
+    }
+    // t=200: нетронутые вытесняются (холодные)
+    probe.clear();
+    idle.clear();
+    core.candidates(200, 0, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &idle {
+        core.evict(ri, cl, 200, &sim);
+    }
+    // t=2100: срок тёплых подошёл — проба; t=2300: пользователь отошёл, они тоже вытеснены
+    probe.clear();
+    idle.clear();
+    core.candidates(2100, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 2100, &sim);
+    }
+    probe.clear();
+    idle.clear();
+    core.candidates(2300, 0, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &idle {
+        core.evict(ri, cl, 2300, &sim);
+    }
+    let warm: Vec<usize> = (0..8).filter(|&cl| core.ranges[ri].st[cl] == Cl::Evicted).collect();
+    assert!(warm.len() >= 6, "тёплые кластеры вытеснены: {warm:?}");
+
+    // проба, идущая в момент возвращения пользователя, отменяется без exit'а
+    let one = (ri, 20);
+    if core.ranges[ri].st[20] == Cl::Evicted {
+        assert!(core.on_exit(ri, 20, 2350, 0, &sim).unwrap()); // гость вернул холодный кластер
+    }
+    core.ranges[ri].next_probe[20] = 0;
+    assert!(core.begin_probe(ri, 20, 2400, &sim));
+    let evicted_before = core.stats().evicted_cl;
+    assert!(core.set_focus(true, &sim) >= 1);
+    assert_eq!(core.ranges[one.0].st[one.1], Cl::Resident);
+    assert!(sim.mapped.borrow()[one.1 * 16]);
+
+    // focus: ни кандидатов, ни проб
+    probe.clear();
+    idle.clear();
+    core.candidates(1_000_000, 100_000, 100_000, &mut probe, &mut idle);
+    assert!(probe.is_empty() && idle.is_empty());
+    assert!(!core.begin_probe(ri, 10, 1_000_000, &sim));
+
+    // возвращение: только тёплые, горячие первыми
+    let ws = core.wake_set(1 << 20);
+    assert_eq!(ws.len(), warm.len(), "в наборе пробуждения только тёплые: {ws:?}");
+    assert!(ws.iter().all(|&(r, cl)| r == ri && cl < 8));
+    let exits_before = core.stats().exit_restores;
+    let mut n = 0;
+    for ch in ws.chunks(3) {
+        n += core.wake_restore(ch, 2500, &sim).unwrap();
+    }
+    assert_eq!(n, warm.len());
+    for &cl in &warm {
+        for k in 0..16 {
+            let p = cl * 16 + k;
+            assert!(sim.mapped.borrow()[p] && sim.committed.borrow()[p]);
+            assert_eq!(mem[p * 512..(p + 1) * 512], shadow[p * 512..(p + 1) * 512], "страница {p} после пробуждения");
+        }
+    }
+    let st = core.stats();
+    assert_eq!(st.exit_restores, exits_before, "пробуждение без exit'ов гостя");
+    assert_eq!(st.evicted_cl, evicted_before - warm.len() as u64, "холодное осталось вытесненным");
+    assert!(st.evicted_cl > 0 && st.focus && st.wakes == 1 && st.wake_restored == warm.len() as u64);
+    // повторное пробуждение ничего не делает, away снова разрешает пробы
+    assert_eq!(core.wake_restore(&ws, 2600, &sim).unwrap(), 0);
+    core.set_focus(false, &sim);
+    probe.clear();
+    idle.clear();
+    core.candidates(1_000_000, 100_000, 100_000, &mut probe, &mut idle);
+    assert!(!probe.is_empty());
+    core.del_range(sim.gpa0, (pages * PAGE) as u64, &sim).unwrap();
+    let bad = (0..pages).filter(|&p| mem[p * 512..(p + 1) * 512] != shadow[p * 512..(p + 1) * 512]).count();
+    assert_eq!(bad, 0);
+}

@@ -86,6 +86,9 @@ try {
   Write-Host 'RDP разрешён'
   # Программа сеанса из .rdp (alternate shell): Windows Server запускает её вместо рабочего стола. Нужна, где
   # RemoteApp нет (Server Core). Клиентские Windows этот параметр игнорируют — там работает RemoteApp.
+  # RDP по умолчанию отдаёт не больше 30 кадров/с; DWMFRAMEINTERVAL=15 — до 60 (интерфейс и прокрутка плавнее)
+  $wss = "$cs\Control\Terminal Server\WinStations"
+  if (Test-Path $wss) { Set-ItemProperty $wss -Name DWMFRAMEINTERVAL -Value 15 -Type DWord; Write-Host 'RDP: до 60 кадров/с (DWMFRAMEINTERVAL=15)' }
   $ws = "$cs\Control\Terminal Server\WinStations\RDP-Tcp"
   if (Test-Path $ws) { Set-ItemProperty $ws -Name fInheritInitialProgram -Value 1 -Type DWord; Write-Host 'RDP: разрешена программа сеанса из .rdp (fInheritInitialProgram=1)' }
   $fw = "$cs\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules"

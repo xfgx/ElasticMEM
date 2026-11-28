@@ -61,7 +61,7 @@ function Finish([string]$why) {
     else { Say "Пейджер к $($lt.Groups[1].Value)-й секунде: вытеснено $($lt.Groups[2].Value) МиБ, вытеснений $($lt.Groups[3].Value)" }
   }
   Say "ИТОГ: $why"
-  foreach ($f in @(if ($guestRun) { 'em-pager.log', 'qemu-err.txt', 'qemu-out.txt', 'elasticvm-stats.log' }) + 'runs.txt') { $p = Join-Path $Work $f; if (Test-Path $p) { Copy-Item $p $rep } }
+  foreach ($f in @(if ($guestRun) { 'em-pager.log', 'qemu-err.txt', 'qemu-out.txt', 'elasticvm-stats.log', 'em-presence.log' }) + 'runs.txt') { $p = Join-Path $Work $f; if (Test-Path $p) { Copy-Item $p $rep } }
   # QEMU на Windows печатает «MADVISE not available» на каждую страницу balloon (освобождает их пейджер): в отчёт — без них
   $qerr = Join-Path $rep 'qemu-err.txt'
   if ((Test-Path $qerr) -and (Get-Item $qerr).Length -gt 1MB) {
