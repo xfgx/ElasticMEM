@@ -1,7 +1,7 @@
 OS windows arena total_mib=1024 hot_mib=96 warm_mib=64 secs=40 codec=xpress store=classic dup_pct=0 near_pct=0 ghost=false mutate=false pages=262144
-FRAMES n=2387 p50_ms=0.414 p99_ms=2.769 p999_ms=50.197 max_ms=63.189 over16ms=8 over50ms=3
-MEM resident_mib=134.2 compressed_mib=658.0 zero_mib=0.0 pinned_mib=231.8 store_mib=191.9 payload_mib=165.9 ratio=0.292
-ENGINE faults=291272 probe_hits=106296 probing_mib=0.0 decompressed=29128 evictions=197585 evicted_by_compactor=197585
-OSMEM ws_start_mib=2.8 ws_end_mib=1595.5 private_end_mib=1297.7 shadow_mib=1024.0 arena_plus_store_mib=568.7 logical_mib=1024.0 saved_mib=455.3 threads=0
+FRAMES n=2388 p50_ms=0.419 p99_ms=2.848 p999_ms=49.344 max_ms=59.082 over16ms=8 over50ms=2
+MEM resident_mib=132.8 compressed_mib=659.4 zero_mib=0.0 pinned_mib=231.8 store_mib=192.3 payload_mib=166.3 ratio=0.292
+ENGINE faults=290743 probe_hits=106449 probing_mib=0.0 decompressed=28599 evictions=197405 evicted_by_compactor=197405
+OSMEM ws_start_mib=2.8 ws_end_mib=1594.7 private_end_mib=1298.0 shadow_mib=1024.0 arena_plus_store_mib=567.8 logical_mib=1024.0 saved_mib=456.2 threads=0
 THREADS n=0 wrong_reads=0
 LOSSLESS mismatched_pages=0 first_bad_page=-1 verdict=PASS

@@ -1,6 +1,6 @@
 dll_injected=1
-alloc_base=0x2c780000000 size_mib=512
-FRAMES n=1800 p50_ms=0.307 p99_ms=2.249 max_ms=7.602 over16ms=0
+alloc_base=0x1e29ffb0000 size_mib=512
+FRAMES n=1800 p50_ms=0.144 p99_ms=1.144 max_ms=5.389 over16ms=0
 LOSSLESS mismatched_bytes=0 verdict=PASS
 --- arena report ---
 hook_installed=1
@@ -9,14 +9,14 @@ served_allocs=1
 passed_allocs=0
 regions=1
 logical_mib=512.0
-resident_mib=481.5
-compressed_mib=30.5
-store_mib=12.4
-physical_mib=493.9
-saved_pct=3.5
+resident_mib=467.5
+compressed_mib=44.5
+store_mib=18.1
+physical_mib=485.6
+saved_pct=5.2
 peak_compressed_mib=464.0
 peak_saved_pct=53.8
-last_compacted_pages=183
+last_compacted_pages=0
 target_exit_code=0
 hook_installed=1
 patched_iat_entries=1
@@ -24,11 +24,11 @@ served_allocs=1
 passed_allocs=0
 regions=1
 logical_mib=512.0
-resident_mib=481.5
-compressed_mib=30.5
-store_mib=12.4
-physical_mib=493.9
-saved_pct=3.5
+resident_mib=467.5
+compressed_mib=44.5
+store_mib=18.1
+physical_mib=485.6
+saved_pct=5.2
 peak_compressed_mib=464.0
 peak_saved_pct=53.8
-last_compacted_pages=183
+last_compacted_pages=0
