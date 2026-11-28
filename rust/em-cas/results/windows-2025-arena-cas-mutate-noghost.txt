@@ -1,8 +1,8 @@
 OS windows arena total_mib=512 hot_mib=48 warm_mib=32 secs=40 codec=xpress store=cas dup_pct=0 near_pct=0 ghost=false mutate=true pages=131072
-FRAMES n=2388 p50_ms=0.384 p99_ms=1.881 p999_ms=46.130 max_ms=91.967 over16ms=8 over50ms=1
-MEM resident_mib=70.6 compressed_mib=325.3 zero_mib=0.0 pinned_mib=116.1 store_mib=16.6 payload_mib=11.2 ratio=0.051
-ENGINE faults=148765 probe_hits=63475 probing_mib=0.0 decompressed=17693 evictions=100974 evicted_by_compactor=100974
-CAS zero=0 dedup=65165 delta=1869 temporal=0 full=33940 incompressible=29719 live_entries=28150 payload_mib=11.2 segments_mib=12.6 meta_mib=3.9 total_mib=16.6 compact_moves=345 segments_released=60 crc_failures=0
-OSMEM ws_start_mib=3.7 ws_end_mib=727.2 private_end_mib=540.9 shadow_mib=512.0 arena_plus_store_mib=211.5 logical_mib=512.0 saved_mib=300.5 threads=0
+FRAMES n=2378 p50_ms=0.769 p99_ms=3.128 p999_ms=93.524 max_ms=98.172 over16ms=8 over50ms=5
+MEM resident_mib=67.3 compressed_mib=328.6 zero_mib=0.0 pinned_mib=116.1 store_mib=16.7 payload_mib=11.3 ratio=0.051
+ENGINE faults=146622 probe_hits=65054 probing_mib=0.0 decompressed=15550 evictions=99675 evicted_by_compactor=99675
+CAS zero=0 dedup=64224 delta=1933 temporal=0 full=33518 incompressible=29719 live_entries=28534 payload_mib=11.3 segments_mib=12.8 meta_mib=3.9 total_mib=16.7 compact_moves=482 segments_released=55 crc_failures=0
+OSMEM ws_start_mib=3.7 ws_end_mib=724.0 private_end_mib=541.0 shadow_mib=512.0 arena_plus_store_mib=208.4 logical_mib=512.0 saved_mib=303.6 threads=0
 THREADS n=0 wrong_reads=0
 LOSSLESS mismatched_pages=0 first_bad_page=-1 verdict=PASS

@@ -1,4 +1,4 @@
-DISKIO ops=2570 api_failures=0 readback_mismatch=0 final_mismatch_pages=0
-HARNESS ram_mib=512 secs=40 runs=166656 mmio_exits_leaked_to_qemu=0 guest_accesses=5423042 guest_exits=3706 guest_saw_decommitted=0 guest_wrong_bytes=0
-PROC private_mib start=515.7 min=515.7 end=669.4
+DISKIO ops=2583 api_failures=0 readback_mismatch=0 final_mismatch_pages=0
+HARNESS ram_mib=512 secs=40 runs=165760 mmio_exits_leaked_to_qemu=0 guest_accesses=5396016 guest_exits=3583 guest_saw_decommitted=0 guest_wrong_bytes=0
+PROC private_mib start=515.7 min=515.7 end=668.7
 LOSSLESS host_side_bad_pages=0 guest_side_bad_pages=0 verdict=PASS

@@ -1,17 +1,19 @@
-msedge processes=36 private_mib=1030
-PAGESTAT_RUN sources_pids=36 names=["msedge"] dump=false raw=false synthetic=None private_only=false snapshots=2 interval_ms=30000 max_mib=4096 cas_codec=xpress
-PAGESTAT snap=1 sources=36 pages=541578 resident_mib=2115.5 zero_pct=1.7 dup_pct=61.0 dup_cross_pct=60.4 lz4_mib=1139.6 lz4_ratio=0.539 xpress_mib=1067.7 xpress_ratio=0.505 cas_mib=315.7 cas_ratio=0.149 cas_payload_mib=277.3 cas_meta_mib=25.6 cas_segments_mib=290.1 cas_dedup=330449 cas_delta=11887 cas_full=188946 cas_incompressible=1234 cas_errors=0 cas_lossless=PASS
-STORE snap=1 variant=plain total_mib=1133.7 payload_mib=1067.7 meta_mib=24.6 segments_mib=1109.1 ratio=0.536 meta_bytes_per_page=47.6 dedup=0 delta=0 full=527818 incompressible=4698
-STORE snap=1 variant=dedup total_mib=310.4 payload_mib=284.9 meta_mib=12.6 segments_mib=297.8 ratio=0.147 meta_bytes_per_page=24.4 dedup=330449 delta=0 full=200823 incompressible=1244
-STORE snap=1 variant=cas total_mib=315.7 payload_mib=277.3 meta_mib=25.6 segments_mib=290.1 ratio=0.149 meta_bytes_per_page=49.6 dedup=330449 delta=11887 full=188946 incompressible=1234
-STORE snap=1 variant=cas1 total_mib=307.8 payload_mib=279.2 meta_mib=15.9 segments_mib=291.9 ratio=0.145 meta_bytes_per_page=30.7 dedup=330449 delta=8122 full=192711 incompressible=1234
-GATE0_FAIR snap=1 codec=xpress plain_mib=1133.7 dedup_mib=310.4 dedup_gain_pct=72.6 cas_mib=315.7 cas_gain_pct=72.2 cas1_mib=307.8 cas1_gain_pct=72.9
-GATE0 snap=1 best_plain=xpress best_plain_mib=1067.7 cas_mib=315.7 cas_gain_vs_best_plain_pct=70.4 cas_payload_gain_vs_best_plain_pct=74.0
-PAGESTAT snap=2 sources=36 pages=381730 resident_mib=1491.1 zero_pct=0.8 dup_pct=61.9 dup_cross_pct=61.4 lz4_mib=842.9 lz4_ratio=0.565 xpress_mib=790.9 xpress_ratio=0.530 cas_mib=243.3 cas_ratio=0.163 cas_payload_mib=216.8 cas_meta_mib=16.3 cas_segments_mib=227.0 cas_dedup=236107 cas_delta=6847 cas_full=134960 cas_incompressible=907 cas_errors=0 cas_lossless=PASS
-STORE snap=2 variant=plain total_mib=838.7 payload_mib=790.9 meta_mib=17.4 segments_mib=821.2 ratio=0.562 meta_bytes_per_page=47.9 dedup=0 delta=0 full=375583 incompressible=3238
-STORE snap=2 variant=dedup total_mib=241.4 payload_mib=221.4 meta_mib=9.8 segments_mib=231.6 ratio=0.162 meta_bytes_per_page=27.0 dedup=236107 delta=0 full=141804 incompressible=910
-STORE snap=2 variant=cas total_mib=243.3 payload_mib=216.8 meta_mib=16.3 segments_mib=227.0 ratio=0.163 meta_bytes_per_page=44.8 dedup=236107 delta=6847 full=134960 incompressible=907
-STORE snap=2 variant=cas1 total_mib=240.9 payload_mib=217.8 meta_mib=13.1 segments_mib=227.9 ratio=0.162 meta_bytes_per_page=35.9 dedup=236107 delta=4834 full=136973 incompressible=907
-GATE0_FAIR snap=2 codec=xpress plain_mib=838.7 dedup_mib=241.4 dedup_gain_pct=71.2 cas_mib=243.3 cas_gain_pct=71.0 cas1_mib=240.9 cas1_gain_pct=71.3
-GATE0 snap=2 best_plain=xpress best_plain_mib=790.9 cas_mib=243.3 cas_gain_vs_best_plain_pct=69.2 cas_payload_gain_vs_best_plain_pct=72.6
-TEMPORAL snap=2 matched_pages=376514 unchanged_pct=92.0 changed_pages=30195 changed_plain_lz4_mib=39.71 changed_xor_prev_lz4_mib=13.34 xor_gain_pct=66.4
+msedge processes=37 private_mib=1068
+PAGESTAT_RUN sources_pids=37 names=["msedge"] dump=false raw=false synthetic=None private_only=false snapshots=2 interval_ms=30000 max_mib=4096 cas_codec=xpress
+pid 11172: The parameter is incorrect. (os error 87)
+PAGESTAT snap=1 sources=36 pages=545902 resident_mib=2132.4 zero_pct=1.6 dup_pct=60.6 dup_cross_pct=59.8 lz4_mib=1148.6 lz4_ratio=0.539 xpress_mib=1076.2 xpress_ratio=0.505 cas_mib=321.4 cas_ratio=0.151 cas_payload_mib=282.7 cas_meta_mib=25.8 cas_segments_mib=295.6 cas_dedup=330627 cas_delta=11916 cas_full=193088 cas_incompressible=1337 cas_errors=0 cas_lossless=PASS
+STORE snap=1 variant=plain total_mib=1142.4 payload_mib=1076.2 meta_mib=24.8 segments_mib=1117.6 ratio=0.536 meta_bytes_per_page=47.5 dedup=0 delta=0 full=531956 incompressible=5012
+STORE snap=1 variant=dedup total_mib=316.1 payload_mib=290.4 meta_mib=12.8 segments_mib=303.3 ratio=0.148 meta_bytes_per_page=24.6 dedup=330627 delta=0 full=204993 incompressible=1348
+STORE snap=1 variant=cas total_mib=321.4 payload_mib=282.7 meta_mib=25.8 segments_mib=295.6 ratio=0.151 meta_bytes_per_page=49.6 dedup=330627 delta=11916 full=193088 incompressible=1337
+STORE snap=1 variant=cas1 total_mib=313.6 payload_mib=284.6 meta_mib=16.1 segments_mib=297.5 ratio=0.147 meta_bytes_per_page=30.9 dedup=330627 delta=8196 full=196807 incompressible=1338
+GATE0_FAIR snap=1 codec=xpress plain_mib=1142.4 dedup_mib=316.1 dedup_gain_pct=72.3 cas_mib=321.4 cas_gain_pct=71.9 cas1_mib=313.6 cas1_gain_pct=72.6
+GATE0 snap=1 best_plain=xpress best_plain_mib=1076.2 cas_mib=321.4 cas_gain_vs_best_plain_pct=70.1 cas_payload_gain_vs_best_plain_pct=73.7
+pid 11172: The parameter is incorrect. (os error 87)
+PAGESTAT snap=2 sources=36 pages=417401 resident_mib=1630.5 zero_pct=0.9 dup_pct=64.1 dup_cross_pct=63.6 lz4_mib=946.4 lz4_ratio=0.580 xpress_mib=888.2 xpress_ratio=0.545 cas_mib=250.0 cas_ratio=0.153 cas_payload_mib=223.2 cas_meta_mib=16.5 cas_segments_mib=233.5 cas_dedup=267408 cas_delta=6934 cas_full=138700 cas_incompressible=650 cas_errors=0 cas_lossless=PASS
+STORE snap=2 variant=plain total_mib=941.0 payload_mib=888.2 meta_mib=18.9 segments_mib=922.1 ratio=0.577 meta_bytes_per_page=47.6 dedup=0 delta=0 full=410766 incompressible=2926
+STORE snap=2 variant=dedup total_mib=248.4 payload_mib=227.9 meta_mib=10.0 segments_mib=238.4 ratio=0.152 meta_bytes_per_page=25.1 dedup=267408 delta=0 full=145629 incompressible=655
+STORE snap=2 variant=cas total_mib=250.0 payload_mib=223.2 meta_mib=16.5 segments_mib=233.5 ratio=0.153 meta_bytes_per_page=41.5 dedup=267408 delta=6934 full=138700 incompressible=650
+STORE snap=2 variant=cas1 total_mib=247.9 payload_mib=224.2 meta_mib=13.2 segments_mib=234.6 ratio=0.152 meta_bytes_per_page=33.3 dedup=267408 delta=4967 full=140667 incompressible=650
+GATE0_FAIR snap=2 codec=xpress plain_mib=941.0 dedup_mib=248.4 dedup_gain_pct=73.6 cas_mib=250.0 cas_gain_pct=73.4 cas1_mib=247.9 cas1_gain_pct=73.7
+GATE0 snap=2 best_plain=xpress best_plain_mib=888.2 cas_mib=250.0 cas_gain_vs_best_plain_pct=71.9 cas_payload_gain_vs_best_plain_pct=74.9
+TEMPORAL snap=2 matched_pages=414586 unchanged_pct=92.1 changed_pages=32945 changed_plain_lz4_mib=42.40 changed_xor_prev_lz4_mib=17.13 xor_gain_pct=59.6
