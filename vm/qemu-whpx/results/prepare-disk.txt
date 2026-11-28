@@ -3,6 +3,7 @@ VIRTIO=absent
 storahci: загрузочный (Start=0)
 stornvme: загрузочный (Start=0)
 RDP разрешён
+RDP: до 60 кадров/с (DWMFRAMEINTERVAL=15)
 RDP: разрешена программа сеанса из .rdp (fInheritInitialProgram=1)
 Правила брандмауэра для RDP включены: 0
 Гость: Windows Server 2022 Datacenter 21H2 (сборка 20348), тип установки: Server
