@@ -860,12 +860,25 @@ fn presence() {
         if on == was && !woke {
             continue;
         }
-        let cancelled = p.with_core(3, |c| c.set_focus(on, &p.ops));
+        p.with_core(3, |c| c.set_focus_flag(on));
+        let mut cancelled = 0;
+        if on {
+            // порциями по 128: между порциями exit'ы vCPU берут замок
+            loop {
+                let n = p.with_core(3, |c| c.cancel_probes(128, &p.ops));
+                cancelled += n;
+                if n < 128 || p.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+        }
         let (mut restored, mut planned, mut ms) = (0usize, 0usize, 0u64);
         if on {
-            // весь тёплый рабочий набор — пачками по 32 кластера (2 МиБ): между пачками exit'ы vCPU берут замок
+            // недавний рабочий набор, свежее первым, пачками по 32 кластера (2 МиБ)
             let t0 = now_ms();
-            let set = p.with_core(4, |c| c.wake_set(usize::MAX));
+            let window = env_u64("EM_PAGER_WAKE_WINDOW_S", 600) * 1000;
+            let cap = ((env_u64("EM_PAGER_WAKE_MIB", 512) << 20) / (p.core.lock().unwrap().cfg.cluster_pages as u64 * 4096)) as usize;
+            let set = p.with_core(4, |c| c.wake_set(cap, now_ms(), window));
             planned = set.len();
             for ch in set.chunks(32) {
                 match p.with_core(2, |c| c.wake_restore(ch, now_ms(), &p.ops)) {
@@ -900,7 +913,11 @@ fn compactor() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     p.logln("EM_PAGER compactor active");
-    let mut budget = 512f64;
+    // Пределы проб: на ПК бюджет дорос до 999 за проход, и в пробе одновременно было 26 961 кластер (1,7 ГиБ
+    // снято с отображения гостя) — тысячи лишних exit'ов. Не больше max_budget за проход и max_probing всего.
+    let max_budget = env_u64("EM_PAGER_MAX_BUDGET", 256).max(8) as f64;
+    let max_probing = env_u64("EM_PAGER_MAX_PROBING", 4096) as usize;
+    let mut budget = 64f64;
     let (mut last_log, mut last_maint) = (0u64, 0u64);
     let (mut probe, mut idle) = (Vec::new(), Vec::new());
     let (mut probed_prev, mut hits_prev) = (0u64, 0u64);
@@ -909,10 +926,14 @@ fn compactor() {
         probe.clear();
         idle.clear();
         // сканирование кусками по 4096 кластеров: каждый кусок — отдельный короткий захват замка
-        let total = p.core.lock().unwrap().clusters();
+        let (total, probing) = {
+            let c = p.core.lock().unwrap();
+            (c.clusters(), c.probing_count())
+        };
+        let allowed = (budget as usize).min(max_probing.saturating_sub(probing));
         let mut scanned = 0;
-        while scanned < total && probe.len() < budget as usize {
-            p.with_core(4, |c| c.candidates(now, budget as usize, 4096, &mut probe, &mut idle));
+        while scanned < total && (probe.len() < allowed || scanned == 0) {
+            p.with_core(4, |c| c.candidates(now, allowed, 4096, &mut probe, &mut idle));
             scanned += 4096;
         }
         // по одному кластеру под замком: exit'ы vCPU ждут не дольше одной операции над кластером
@@ -932,7 +953,7 @@ fn compactor() {
         if probed_prev > 0 {
             let ratio = (dh / probed_prev as f64).max(0.005);
             // нижняя граница 8 проб за проход: при 64 горячий гость (Edge) получал сотни лишних exit'ов в секунду
-            budget = (0.5 * budget + 0.5 * (target / ratio)).clamp(8.0, 65536.0);
+            budget = (0.5 * budget + 0.5 * (target / ratio)).clamp(8.0, max_budget);
         }
         probed_prev = n;
         if now >= last_maint + 1000 {

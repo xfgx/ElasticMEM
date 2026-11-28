@@ -242,7 +242,7 @@ fn placeholder_restore_failure_is_all_or_nothing() {
     let ev: Vec<(usize, usize)> = idle.iter().copied().filter(|&(ri, cl)| core.evict(ri, cl, 500, &sim)).collect();
     assert!(ev.len() >= 4);
     for &(ri, cl) in &ev[..4] {
-        core.ranges[ri].backoff[cl] = 2000; // тёплые — пойдут в wake_restore пачкой
+        core.ranges[ri].last_hot[cl] = 400; // недавно нужные — пойдут в wake_restore пачкой
     }
     sim.fail_commits.set(0);
     // вторая подстановка пачки откажет
@@ -262,7 +262,7 @@ fn placeholder_restore_failure_is_all_or_nothing() {
         }
     }
     let f = FailSecond(&sim, std::cell::Cell::new(0));
-    let batch = core.wake_set(4);
+    let batch = core.wake_set(4, 600, 600_000);
     assert_eq!(batch.len(), 4);
     assert!(core.wake_restore(&batch, 600, &f).is_err());
     assert!(batch.iter().all(|&(ri, cl)| core.ranges[ri].st[cl] == Cl::Evicted));
@@ -553,7 +553,7 @@ fn focus_stops_probing_and_wake_restores_warm_set_only() {
     assert!(!core.begin_probe(ri, 10, 1_000_000, &sim));
 
     // возвращение: только тёплые, горячие первыми
-    let ws = core.wake_set(1 << 20);
+    let ws = core.wake_set(1 << 20, 2500, 600_000);
     assert_eq!(ws.len(), warm.len(), "в наборе пробуждения только тёплые: {ws:?}");
     assert!(ws.iter().all(|&(r, cl)| r == ri && cl < 8));
     let exits_before = core.stats().exit_restores;
@@ -583,4 +583,45 @@ fn focus_stops_probing_and_wake_restores_warm_set_only() {
     core.del_range(sim.gpa0, (pages * PAGE) as u64, &sim).unwrap();
     let bad = (0..pages).filter(|&p| mem[p * 512..(p + 1) * 512] != shadow[p * 512..(p + 1) * 512]).count();
     assert_eq!(bad, 0);
+}
+
+
+/// Набор пробуждения — только недавно нужное (окно), свежее первым, с ограничением; отмена проб — порциями.
+#[test]
+fn wake_set_takes_recent_first_and_probes_cancel_in_chunks() {
+    let (_mem, sim, mut core) = setup(4, false);
+    let (mut probe, mut idle) = (Vec::new(), Vec::new());
+    core.candidates(0, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 0, &sim);
+    }
+    let total = core.probing_count();
+    assert!(total > 10);
+    core.set_focus_flag(true);
+    assert_eq!(core.cancel_probes(5, &sim), 5);
+    assert_eq!(core.probing_count(), total - 5);
+    while core.cancel_probes(5, &sim) == 5 {}
+    assert_eq!(core.probing_count(), 0);
+    assert_eq!(core.stats().wakes, 1);
+    core.set_focus_flag(false);
+    // всё в пробу и вытеснение; «гость возвращал» 0..3 давно, 4..7 недавно
+    probe.clear();
+    core.candidates(10, 100_000, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &probe {
+        core.begin_probe(ri, cl, 10, &sim);
+    }
+    probe.clear();
+    idle.clear();
+    core.candidates(500, 0, 100_000, &mut probe, &mut idle);
+    for &(ri, cl) in &idle {
+        core.evict(ri, cl, 500, &sim);
+    }
+    let ri = idle[0].0;
+    for cl in 0..8 {
+        assert_eq!(core.ranges[ri].st[cl], Cl::Evicted);
+        core.ranges[ri].last_hot[cl] = if cl < 4 { 1 } else { 900_000 + cl as u64 };
+    }
+    let ws = core.wake_set(100, 1_000_000, 600_000);
+    assert_eq!(ws, vec![(ri, 7), (ri, 6), (ri, 5), (ri, 4)], "только недавние, свежие первыми");
+    assert_eq!(core.wake_set(2, 1_000_000, 600_000), vec![(ri, 7), (ri, 6)]);
 }

@@ -87,6 +87,8 @@ pub struct Range {
     pf: Vec<bool>,           // по кластеру: восстановлен prefetch'ем и ещё не тронут гостем
     /// По кластеру: до какого момента (мс) кластер нельзя пробовать и вытеснять — он буфер ввода-вывода VMM.
     pin_until: Vec<u64>,
+    /// По кластеру: когда гость последний раз его возвращал (мс, 0 — ни разу). По нему — набор пробуждения.
+    pub last_hot: Vec<u64>,
 }
 
 /// Сколько держать буфер ввода-вывода резидентным после вызова ReadFile/WriteFile (асинхронный ввод-вывод
@@ -224,6 +226,7 @@ impl Core {
             ghost: if self.cfg.keep_ghost { vec![None; pages] } else { Vec::new() },
             pf: vec![false; n],
             pin_until: vec![0; n],
+            last_hot: vec![0; n],
         });
         managed
     }
@@ -526,6 +529,7 @@ impl Core {
 
     fn mark_hot(&mut self, ri: usize, cl: usize, now: u64) {
         let r = &mut self.ranges[ri];
+        r.last_hot[cl] = now.max(1);
         r.backoff[cl] = grow(r.backoff[cl]);
         r.next_probe[cl] = now + r.backoff[cl] as u64;
     }
@@ -623,17 +627,30 @@ impl Core {
     /// Включить/выключить focus. При включении все идущие пробы отменяются: кластер снова отображён гостю,
     /// байты не трогались. Возвращает число отменённых проб.
     pub fn set_focus(&mut self, on: bool, ops: &dyn Ops) -> usize {
-        let was = self.focus;
-        self.focus = on;
+        self.set_focus_flag(on);
         if !on {
             return 0;
         }
-        if !was {
+        self.cancel_probes(usize::MAX, ops)
+    }
+
+    /// Только флаг (дёшево, под замком на микросекунды); пробы отменяет cancel_probes порциями.
+    pub fn set_focus_flag(&mut self, on: bool) {
+        if on && !self.focus {
             self.st.wakes += 1;
         }
+        self.focus = on;
+    }
+
+    /// Отменить до max идущих проб (кластер снова отображён гостю). На ПК одна отмена всех проб разом держала
+    /// замок пейджера десятки мс (26 961 проба, lock_wait_p99 71 мс) — поэтому порциями, замок между ними отпускается.
+    pub fn cancel_probes(&mut self, max: usize, ops: &dyn Ops) -> usize {
         let mut n = 0;
-        for ri in 0..self.ranges.len() {
+        'all: for ri in 0..self.ranges.len() {
             for cl in 0..self.ranges[ri].st.len() {
+                if n >= max {
+                    break 'all;
+                }
                 if self.ranges[ri].st[cl] == Cl::Probing && self.remap_cl(ri, cl, ops) {
                     self.ranges[ri].st[cl] = Cl::Resident;
                     n += 1;
@@ -644,18 +661,26 @@ impl Core {
         n
     }
 
+    /// Сколько кластеров сейчас в пробе (сняты с отображения гостя, ещё не вытеснены).
+    pub fn probing_count(&self) -> usize {
+        self.ranges.iter().map(|r| r.st.iter().filter(|&&c| c == Cl::Probing).count()).sum()
+    }
+
     pub fn focus(&self) -> bool {
         self.focus
     }
 
-    /// Тёплые вытесненные кластеры (гость их уже возвращал — это его рабочий набор), самые горячие первыми.
-    /// Холодные с загрузки (ни разу не возвращавшиеся) остаются вытесненными — это и есть освобождённая память.
-    pub fn wake_set(&self, max: usize) -> Vec<(usize, usize)> {
-        let mut v: Vec<(u32, usize, usize)> = Vec::new();
+    /// Набор пробуждения: вытесненные кластеры, которые гость возвращал за последние window_ms (недавний рабочий
+    /// набор), самые свежие первыми, не больше max. Раньше брались все когда-либо тёплые — на ПК это было 733 МиБ
+    /// за 16 возвращений, лишняя работа ровно в тот момент, когда пользователь вернулся.
+    /// Холодное и давно не нужное остаётся вытесненным — это и есть освобождённая память.
+    pub fn wake_set(&self, max: usize, now: u64, window_ms: u64) -> Vec<(usize, usize)> {
+        let mut v: Vec<(u64, usize, usize)> = Vec::new();
         for (ri, r) in self.ranges.iter().enumerate() {
             for cl in 0..r.st.len() {
-                if r.st[cl] == Cl::Evicted && r.backoff[cl] > 0 && r.backoff[cl] < 120_000 {
-                    v.push((r.backoff[cl], ri, cl));
+                let t = r.last_hot[cl];
+                if r.st[cl] == Cl::Evicted && t > 0 && now.saturating_sub(t) <= window_ms {
+                    v.push((t, ri, cl));
                 }
             }
         }
